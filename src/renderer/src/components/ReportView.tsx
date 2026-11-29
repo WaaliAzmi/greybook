@@ -1,0 +1,128 @@
+import { useState, type ReactNode } from 'react'
+import { formatCell, isNumericType, type ReportDoc, type ReportSection } from '@shared/report'
+import { call, errorText } from '../api'
+import { useApp } from '../context'
+
+function Section({ s }: { s: ReportSection }): ReactNode {
+  return (
+    <div className="report-section">
+      {s.heading && <h3>{s.heading}</h3>}
+      <div className="table-wrap">
+        <table className="grid report">
+          <thead>
+            <tr>
+              {s.columns.map((c) => (
+                <th key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
+                  {c.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {s.rows.length === 0 && (
+              <tr>
+                <td className="empty" colSpan={s.columns.length}>
+                  {s.emptyText ?? 'No records'}
+                </td>
+              </tr>
+            )}
+            {s.rows.map((r, i) => (
+              <tr key={i} className={r.style ?? ''}>
+                {s.columns.map((c) => (
+                  <td key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
+                    {formatCell(c.type, r.cells[c.key] ?? null)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+          {s.totals && (
+            <tfoot>
+              <tr>
+                {s.columns.map((c) => (
+                  <td key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
+                    {formatCell(c.type, s.totals!.cells[c.key] ?? null)}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  )
+}
+
+/** Renders a ReportDoc on screen exactly as it will print / export. */
+export function ReportView({ doc }: { doc: ReportDoc }): ReactNode {
+  const [a, b, ...rest] = doc.sections
+  return (
+    <div className="report-view">
+      <div className="report-title">
+        <h2>{doc.title}</h2>
+        {(doc.subtitle ?? []).map((s, i) => (
+          <div key={i} className="muted">
+            {s}
+          </div>
+        ))}
+      </div>
+      {doc.sideBySide && a && b ? (
+        <>
+          <div className="side-by-side">
+            <Section s={a} />
+            <Section s={b} />
+          </div>
+          {rest.map((s, i) => (
+            <Section key={i} s={s} />
+          ))}
+        </>
+      ) : (
+        doc.sections.map((s, i) => <Section key={i} s={s} />)
+      )}
+      {(doc.notes ?? []).map((n, i) => (
+        <p key={i} className="muted small">
+          {n}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/** Print / Excel / PDF buttons for a report. */
+export function ReportToolbar({ doc }: { doc: ReportDoc | null }): ReactNode {
+  const { toast } = useApp()
+  const [busy, setBusy] = useState(false)
+
+  const run = async (kind: 'print' | 'xlsx' | 'pdf'): Promise<void> => {
+    if (!doc) return
+    setBusy(true)
+    try {
+      if (kind === 'print') {
+        await call('export.print', { doc })
+      } else {
+        const path = await call(kind === 'xlsx' ? 'export.xlsx' : 'export.pdf', { doc })
+        if (path) {
+          toast(`Saved ${path}`, 'ok', { label: 'Open', run: () => void call('system.openPath', { path }) })
+        }
+      }
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="toolbar-group">
+      <button disabled={!doc || busy} onClick={() => void run('print')}>
+        Print
+      </button>
+      <button disabled={!doc || busy} onClick={() => void run('xlsx')}>
+        Excel
+      </button>
+      <button disabled={!doc || busy} onClick={() => void run('pdf')}>
+        PDF
+      </button>
+    </div>
+  )
+}

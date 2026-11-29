@@ -1,0 +1,262 @@
+import type Database from 'better-sqlite3'
+import { buildLedger, paymentDebitCredit, signedOpening, tradeDebitCredit, type LedgerTxn } from '@shared/ledger'
+import { PAYMENT_MODES, PAYMENT_MODE_LABEL } from '@shared/types'
+import type {
+  LotReport,
+  OutstandingReport,
+  OutstandingRow,
+  PartyLedgerReport,
+  PaymentFilter,
+  PaymentsLedgerReport,
+  QualityBillingRow,
+  TradeEntry
+} from '@shared/types'
+import { isIsoDate } from '@shared/validation'
+import { AppError } from '../errors'
+import { getParty } from '../db/repos/parties'
+import { getQuality } from '../db/repos/qualities'
+import { listEntriesByLot, listEntriesForParty } from '../db/repos/entries'
+import { listPayments, listPaymentsByLot, mapPayment } from '../db/repos/payments'
+
+function checkRange(from: string, to: string): void {
+  if (!isIsoDate(from) || !isIsoDate(to)) throw new AppError('Select a valid date range.')
+  if (from > to) throw new AppError('"From" date must be on or before "To" date.')
+}
+
+export function paymentInfo(p: { mode: string; reference: string | null }): string {
+  const mode = PAYMENT_MODE_LABEL[p.mode as keyof typeof PAYMENT_MODE_LABEL] ?? p.mode
+  return p.reference ? `${mode} / ${p.reference}` : mode
+}
+
+/**
+ * Party ledger for a date range. The opening line is the party's opening balance
+ * plus every sale, purchase and payment dated before `from`.
+ */
+export function partyLedger(
+  db: Database.Database,
+  partyId: number,
+  from: string,
+  to: string,
+  qualityId?: number
+): PartyLedgerReport {
+  checkRange(from, to)
+  const party = getParty(db, partyId)
+  if (!party) throw new AppError('Party not found.')
+  let qualityName: string | null = null
+  if (qualityId) {
+    const q = getQuality(db, qualityId)
+    if (!q) throw new AppError('Quality not found.')
+    qualityName = q.name
+  }
+
+  const prior = db
+    .prepare(
+      `SELECT
+         COALESCE((SELECT SUM(CASE kind WHEN 'sale' THEN amount_inc_gst_paisa ELSE -amount_inc_gst_paisa END)
+                   FROM trade_entries WHERE party_id=@id AND date < @from), 0) +
+         COALESCE((SELECT SUM(CASE direction WHEN 'paid' THEN amount_paisa ELSE -amount_paisa END)
+                   FROM payments WHERE party_id=@id AND date < @from), 0) AS movement`
+    )
+    .get({ id: partyId, from }) as { movement: number }
+  // Filtered to one quality: payments and the opening balance cover all qualities and cannot be
+  // split, so the view lists that quality's sales/purchases only (opening 0, no payments).
+  const openingPaisa = qualityId ? 0 : signedOpening(party.openingBalancePaisa, party.openingSide) + prior.movement
+
+  const trades = listEntriesForParty(db, partyId, from, to, qualityId)
+
+  const pays = qualityId
+    ? []
+    : (
+        db
+          .prepare(
+            `SELECT y.*, p.name AS party_name FROM payments y JOIN parties p ON p.id=y.party_id
+             WHERE y.party_id=@id AND y.date BETWEEN @from AND @to`
+          )
+          .all({ id: partyId, from, to }) as Parameters<typeof mapPayment>[0][]
+      ).map(mapPayment)
+
+  const txns: LedgerTxn[] = [
+    ...trades.map(
+      (e): LedgerTxn => ({
+        source: 'trade',
+        id: e.id,
+        date: e.date,
+        type: e.kind === 'sale' ? 'Sale' : 'Purchase',
+        lotNo: e.lotNo,
+        po: e.po,
+        quality: e.qualityName,
+        metersCm: e.metersCm,
+        lShortCm: e.lShortCm,
+        rejectionCm: e.rejectionCm,
+        netMetersCm: e.netMetersCm,
+        ratePaisa: e.ratePaisa,
+        amountExGstPaisa: e.amountExGstPaisa,
+        gstAmountPaisa: e.gstAmountPaisa,
+        amountIncGstPaisa: e.amountIncGstPaisa,
+        paymentInfo: null,
+        ...tradeDebitCredit(e.kind, e.amountIncGstPaisa)
+      })
+    ),
+    ...pays.map(
+      (p): LedgerTxn => ({
+        source: 'payment',
+        id: p.id,
+        date: p.date,
+        type: 'Payment',
+        lotNo: p.againstLotNo,
+        po: null,
+        quality: null,
+        metersCm: null,
+        lShortCm: null,
+        rejectionCm: null,
+        netMetersCm: null,
+        ratePaisa: null,
+        amountExGstPaisa: null,
+        gstAmountPaisa: null,
+        amountIncGstPaisa: null,
+        paymentInfo: paymentInfo(p),
+        ...paymentDebitCredit(p.direction, p.amountPaisa)
+      })
+    )
+  ]
+
+  const ledger = buildLedger(openingPaisa, txns)
+  return { party, from, to, qualityName, ...ledger }
+}
+
+export function paymentsLedger(db: Database.Database, f: PaymentFilter & { from: string; to: string }): PaymentsLedgerReport {
+  checkRange(f.from, f.to)
+  const list = listPayments(db, f)
+  const byMode = PAYMENT_MODES.map((mode) => ({ mode, receivedPaisa: 0, paidPaisa: 0 }))
+  let totalReceivedPaisa = 0
+  let totalPaidPaisa = 0
+  for (const p of list) {
+    const m = byMode.find((b) => b.mode === p.mode)!
+    if (p.direction === 'received') {
+      m.receivedPaisa += p.amountPaisa
+      totalReceivedPaisa += p.amountPaisa
+    } else {
+      m.paidPaisa += p.amountPaisa
+      totalPaidPaisa += p.amountPaisa
+    }
+  }
+  return { from: f.from, to: f.to, payments: list, byMode, totalReceivedPaisa, totalPaidPaisa }
+}
+
+/**
+ * One row per party; balance includes the opening balance and everything up to `asOf`.
+ * With a quality: what each party was billed in that quality up to `asOf`. Payments and opening
+ * balances are not recorded per quality, so no paid/balance figures are given in that case.
+ */
+export function outstanding(db: Database.Database, asOf: string, qualityId?: number): OutstandingReport {
+  if (!isIsoDate(asOf)) throw new AppError('Select a valid date.')
+  if (qualityId) {
+    const q = getQuality(db, qualityId)
+    if (!q) throw new AppError('Quality not found.')
+    return { asOf, qualityName: q.name, rows: [], qualityRows: qualityBilling(db, asOf, qualityId) }
+  }
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.name, p.type, p.phone, p.opening_balance_paisa, p.opening_side,
+         COALESCE((SELECT SUM(amount_inc_gst_paisa) FROM trade_entries WHERE party_id=p.id AND kind='sale' AND date<=@asOf),0) AS sales,
+         COALESCE((SELECT SUM(amount_inc_gst_paisa) FROM trade_entries WHERE party_id=p.id AND kind='purchase' AND date<=@asOf),0) AS purchases,
+         COALESCE((SELECT SUM(amount_paisa) FROM payments WHERE party_id=p.id AND direction='received' AND date<=@asOf),0) AS received,
+         COALESCE((SELECT SUM(amount_paisa) FROM payments WHERE party_id=p.id AND direction='paid' AND date<=@asOf),0) AS paid
+       FROM parties p ORDER BY p.name`
+    )
+    .all({ asOf }) as {
+    id: number
+    name: string
+    type: OutstandingRow['type']
+    phone: string | null
+    opening_balance_paisa: number
+    opening_side: 'Dr' | 'Cr'
+    sales: number
+    purchases: number
+    received: number
+    paid: number
+  }[]
+
+  return {
+    asOf,
+    qualityName: null,
+    qualityRows: [],
+    rows: rows.map((r) => {
+      const openingPaisa = signedOpening(r.opening_balance_paisa, r.opening_side)
+      return {
+        partyId: r.id,
+        name: r.name,
+        type: r.type,
+        phone: r.phone,
+        openingPaisa,
+        salesPaisa: r.sales,
+        purchasesPaisa: r.purchases,
+        receivedPaisa: r.received,
+        paidPaisa: r.paid,
+        balancePaisa: openingPaisa + r.sales - r.purchases - r.received + r.paid
+      }
+    })
+  }
+}
+
+function qualityBilling(db: Database.Database, asOf: string, qualityId: number): QualityBillingRow[] {
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.name, p.type, p.phone,
+         SUM(CASE WHEN e.kind='sale' THEN e.net_meters_cm ELSE 0 END)            AS s_net,
+         SUM(CASE WHEN e.kind='sale' THEN e.amount_ex_gst_paisa ELSE 0 END)      AS s_ex,
+         SUM(CASE WHEN e.kind='sale' THEN e.amount_inc_gst_paisa ELSE 0 END)     AS s_inc,
+         SUM(CASE WHEN e.kind='purchase' THEN e.net_meters_cm ELSE 0 END)        AS p_net,
+         SUM(CASE WHEN e.kind='purchase' THEN e.amount_ex_gst_paisa ELSE 0 END)  AS p_ex,
+         SUM(CASE WHEN e.kind='purchase' THEN e.amount_inc_gst_paisa ELSE 0 END) AS p_inc
+       FROM trade_entries e JOIN parties p ON p.id = e.party_id
+       WHERE e.quality_id = @qualityId AND e.date <= @asOf
+       GROUP BY p.id ORDER BY p.name`
+    )
+    .all({ qualityId, asOf }) as {
+    id: number
+    name: string
+    type: QualityBillingRow['type']
+    phone: string | null
+    s_net: number
+    s_ex: number
+    s_inc: number
+    p_net: number
+    p_ex: number
+    p_inc: number
+  }[]
+  return rows.map((r) => ({
+    partyId: r.id,
+    name: r.name,
+    type: r.type,
+    phone: r.phone,
+    salesNetMetersCm: r.s_net,
+    salesExGstPaisa: r.s_ex,
+    salesPaisa: r.s_inc,
+    purchasesNetMetersCm: r.p_net,
+    purchasesExGstPaisa: r.p_ex,
+    purchasesPaisa: r.p_inc
+  }))
+}
+
+/**
+ * Purchase and sale side of one lot, optionally narrowed to one quality.
+ * Payments are tagged by lot only, so all payments against the lot are always included.
+ */
+export function lotReport(db: Database.Database, lotNo: number, qualityId?: number): LotReport {
+  if (!Number.isInteger(lotNo) || lotNo <= 0) throw new AppError('Enter a valid Lot No.')
+  let qualityName: string | null = null
+  if (qualityId) {
+    const q = getQuality(db, qualityId)
+    if (!q) throw new AppError('Quality not found.')
+    qualityName = q.name
+  }
+  const all: TradeEntry[] = listEntriesByLot(db, lotNo, qualityId)
+  return {
+    lotNo,
+    qualityName,
+    purchases: all.filter((e) => e.kind === 'purchase'),
+    sales: all.filter((e) => e.kind === 'sale'),
+    payments: listPaymentsByLot(db, lotNo)
+  }
+}

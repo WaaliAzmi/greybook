@@ -1,0 +1,94 @@
+import type { ReportDoc } from './report'
+import type {
+  AuthStatus,
+  BackupResult,
+  EntryFilter,
+  LotReport,
+  OutstandingReport,
+  Party,
+  PartyInput,
+  PartyLedgerReport,
+  Payment,
+  PaymentFilter,
+  PaymentInput,
+  PaymentsLedgerReport,
+  Quality,
+  Role,
+  SessionUser,
+  Settings,
+  TradeEntry,
+  TradeEntryInput,
+  TradeKind,
+  User
+} from './types'
+
+/**
+ * Every call from the renderer goes through one IPC channel ("api") as
+ * (method, input). Each method takes a single input object and returns a value.
+ */
+export interface ApiMethods {
+  'auth.status': (input: void) => AuthStatus
+  'auth.setup': (input: { username: string; password: string }) => SessionUser
+  'auth.login': (input: { username: string; password: string }) => SessionUser
+  'auth.logout': (input: void) => void
+  'auth.lock': (input: void) => void
+  'auth.unlock': (input: { password: string }) => void
+  'auth.changePassword': (input: { currentPassword: string; newPassword: string }) => void
+
+  'users.list': (input: void) => User[]
+  'users.create': (input: { username: string; password: string; role: Role }) => User
+  'users.setRole': (input: { id: number; role: Role }) => void
+  'users.resetPassword': (input: { id: number; newPassword: string }) => void
+  'users.remove': (input: { id: number }) => void
+
+  'parties.list': (input: { usage?: 'supplier' | 'customer'; includeInactive?: boolean }) => Party[]
+  'parties.create': (input: PartyInput) => Party
+  'parties.update': (input: PartyInput & { id: number }) => Party
+  'parties.delete': (input: { id: number }) => void
+
+  'qualities.list': (input: { includeInactive?: boolean }) => Quality[]
+  'qualities.create': (input: { name: string }) => Quality
+  'qualities.update': (input: { id: number; name: string; isActive: boolean }) => Quality
+  'qualities.delete': (input: { id: number }) => void
+
+  'entries.list': (input: EntryFilter) => TradeEntry[]
+  'entries.create': (input: TradeEntryInput) => TradeEntry
+  'entries.update': (input: TradeEntryInput & { id: number }) => TradeEntry
+  'entries.delete': (input: { id: number }) => void
+  'entries.lotInUse': (input: { kind: TradeKind; lotNo: number; excludeId?: number }) => boolean
+
+  'payments.list': (input: PaymentFilter) => Payment[]
+  'payments.create': (input: PaymentInput) => Payment
+  'payments.update': (input: PaymentInput & { id: number }) => Payment
+  'payments.delete': (input: { id: number }) => void
+
+  'reports.partyLedger': (input: { partyId: number; from: string; to: string; qualityId?: number }) => PartyLedgerReport
+  'reports.paymentsLedger': (input: PaymentFilter & { from: string; to: string }) => PaymentsLedgerReport
+  'reports.outstanding': (input: { asOf: string; qualityId?: number }) => OutstandingReport
+  'reports.lot': (input: { lotNo: number; qualityId?: number }) => LotReport
+
+  'export.xlsx': (input: { doc: ReportDoc }) => string | null
+  'export.pdf': (input: { doc: ReportDoc }) => string | null
+  'export.print': (input: { doc: ReportDoc }) => void
+
+  'settings.get': (input: void) => Settings
+  'settings.update': (input: Settings) => Settings
+
+  'backup.create': (input: void) => BackupResult | null
+  'backup.restore': (input: void) => { restarting: boolean }
+
+  'system.openPath': (input: { path: string }) => void
+}
+
+export type ApiMethod = keyof ApiMethods
+export type ApiInput<M extends ApiMethod> = Parameters<ApiMethods[M]>[0]
+export type ApiOutput<M extends ApiMethod> = ReturnType<ApiMethods[M]>
+
+export type ApiResponse<T> = { ok: true; data: T } | { ok: false; error: string }
+
+/** What the preload script exposes as window.greybook */
+export interface PreloadBridge {
+  call(method: string, input: unknown): Promise<ApiResponse<unknown>>
+}
+
+export const API_CHANNEL = 'api'

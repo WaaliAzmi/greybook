@@ -1,0 +1,322 @@
+import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { calculateTrade } from '@shared/calc'
+import { today } from '@shared/dates'
+import { baseGstRate, effectiveGstRate } from '@shared/gst'
+import {
+  formatAmount,
+  formatMeters,
+  formatPercent,
+  parseMeters,
+  parseMoney,
+  parsePercent,
+  toEditText
+} from '@shared/money'
+import type { Party, Quality, TradeEntry, TradeEntryInput, TradeKind } from '@shared/types'
+import { QualityCombobox } from '../../components/QualityCombobox'
+import { isIsoDate } from '@shared/dates'
+import { call, errorText } from '../../api'
+import { useApp } from '../../context'
+import { Calc, Field, Form } from '../../components/Form'
+import { DecimalInput, IntInput } from '../../components/inputs'
+import { Modal } from '../../components/Modal'
+import { PartyCombobox } from '../../components/PartyCombobox'
+
+interface FormState {
+  date: string
+  lotNo: string
+  po: string
+  partyId: number | null
+  qualityId: number | null
+  meters: string
+  lShort: string
+  rejection: string
+  rate: string
+  gstApplicable: boolean
+  /** true = this entry uses its own GST rate (gstPct) instead of the base rate */
+  gstOverride: boolean
+  /** override rate text; only used when gstOverride is on */
+  gstPct: string
+  remarks: string
+}
+
+type Errors = Partial<Record<keyof FormState, string>>
+
+const fromEntry = (e: TradeEntry): FormState => ({
+  date: e.date,
+  lotNo: String(e.lotNo),
+  po: e.po ?? '',
+  partyId: e.partyId,
+  qualityId: e.qualityId,
+  meters: toEditText(e.metersCm),
+  lShort: toEditText(e.lShortCm),
+  rejection: toEditText(e.rejectionCm),
+  rate: toEditText(e.ratePaisa),
+  gstApplicable: e.gstApplicable,
+  gstOverride: false,
+  gstPct: '',
+  remarks: e.remarks ?? ''
+})
+
+const blank = (keep?: Partial<FormState>): FormState => ({
+  date: today(),
+  lotNo: '',
+  po: '',
+  partyId: null,
+  qualityId: null,
+  meters: '',
+  lShort: '0',
+  rejection: '0',
+  rate: '',
+  gstApplicable: false,
+  gstOverride: false,
+  gstPct: '',
+  remarks: '',
+  ...keep
+})
+
+/** Blank optional decimals count as 0. */
+const optDec = (s: string): number | null => (s.trim() === '' ? 0 : parseMeters(s))
+
+export function TradeEntryForm(props: {
+  kind: TradeKind
+  entry: TradeEntry | null
+  parties: Party[]
+  qualities: Quality[]
+  onQualityAdded: (q: Quality) => void
+  onClose: () => void
+  onSaved: () => void
+}): ReactNode {
+  const { settings, toast, confirm } = useApp()
+  const isSale = props.kind === 'sale'
+  const noun = isSale ? 'Sale' : 'Purchase'
+  const [f, setF] = useState<FormState>(() => (props.entry ? fromEntry(props.entry) : blank()))
+  const [errors, setErrors] = useState<Errors>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const lotRef = useRef<HTMLInputElement>(null)
+  const gstRef = useRef<HTMLInputElement>(null)
+  const set = <K extends keyof FormState>(k: K, v: FormState[K]): void => setF((s) => ({ ...s, [k]: v }))
+
+  // New entries use the Settings rate; saved entries keep the rate they were saved with.
+  const baseBp = baseGstRate(props.entry, settings.defaultGstBp)
+  const usingSavedRate = !!props.entry?.gstApplicable
+  const gstRateBp = effectiveGstRate(baseBp, f.gstOverride, parsePercent(f.gstPct))
+
+  const toggleOverride = (on: boolean): void => {
+    setF((s) => ({ ...s, gstOverride: on, gstPct: on ? toEditText(baseBp) : '' }))
+    if (on) setTimeout(() => gstRef.current?.select(), 0)
+  }
+
+  const calc = useMemo(() => {
+    const metersCm = parseMeters(f.meters)
+    const lShortCm = optDec(f.lShort)
+    const rejectionCm = optDec(f.rejection)
+    const ratePaisa = parseMoney(f.rate)
+    if (metersCm === null || lShortCm === null || rejectionCm === null) return null
+    const r = calculateTrade({
+      metersCm,
+      lShortCm,
+      rejectionCm,
+      ratePaisa: ratePaisa ?? 0,
+      gstApplicable: f.gstApplicable,
+      gstRateBp: gstRateBp ?? 0
+    })
+    return { ...r, hasRate: ratePaisa !== null }
+  }, [f.meters, f.lShort, f.rejection, f.rate, f.gstApplicable, gstRateBp])
+
+  const validate = (): TradeEntryInput | null => {
+    const e: Errors = {}
+    if (!isIsoDate(f.date)) e.date = 'Required'
+    const lotNo = Number(f.lotNo)
+    if (!f.lotNo) e.lotNo = 'Required'
+    else if (!Number.isInteger(lotNo) || lotNo <= 0) e.lotNo = 'Positive whole number'
+    if (!f.partyId) e.partyId = `Select a ${isSale ? 'customer' : 'supplier'}`
+    if (!f.qualityId) e.qualityId = 'Select a quality, or type a new one and save it'
+    const metersCm = parseMeters(f.meters)
+    if (metersCm === null || metersCm <= 0) e.meters = 'Must be greater than 0'
+    const lShortCm = optDec(f.lShort)
+    if (lShortCm === null) e.lShort = 'Invalid'
+    const rejectionCm = optDec(f.rejection)
+    if (rejectionCm === null) e.rejection = 'Invalid'
+    if (metersCm && lShortCm !== null && rejectionCm !== null && metersCm - lShortCm - rejectionCm <= 0) {
+      e.rejection = 'L-Short + Rejection must be less than Meters'
+    }
+    const ratePaisa = parseMoney(f.rate)
+    if (ratePaisa === null || ratePaisa <= 0) e.rate = 'Required'
+    if (f.gstApplicable && gstRateBp === null) e.gstPct = 'Enter a rate from 0 to 100'
+    setErrors(e)
+    if (Object.keys(e).length) return null
+    return {
+      kind: props.kind,
+      date: f.date,
+      lotNo,
+      po: isSale ? f.po.trim() || null : null,
+      partyId: f.partyId!,
+      qualityId: f.qualityId,
+      metersCm: metersCm!,
+      lShortCm: lShortCm!,
+      rejectionCm: rejectionCm!,
+      ratePaisa: ratePaisa!,
+      gstApplicable: f.gstApplicable,
+      gstRateBp: f.gstApplicable ? gstRateBp! : 0,
+      remarks: f.remarks.trim() || null
+    }
+  }
+
+  const save = async (): Promise<void> => {
+    if (busy) return
+    const input = validate()
+    if (!input) return
+    setBusy(true)
+    setFormError(null)
+    try {
+      if (props.kind === 'purchase') {
+        const dup = await call('entries.lotInUse', {
+          kind: 'purchase',
+          lotNo: input.lotNo,
+          excludeId: props.entry?.id
+        })
+        if (
+          dup &&
+          !(await confirm({
+            title: 'Lot already purchased',
+            message: `Lot ${input.lotNo} already has a purchase entry. Save this one as well?`,
+            confirmLabel: 'Save anyway'
+          }))
+        ) {
+          return
+        }
+      }
+      if (props.entry) {
+        await call('entries.update', { ...input, id: props.entry.id })
+        toast(`${noun} updated (Lot ${input.lotNo})`)
+        props.onSaved()
+        props.onClose()
+      } else {
+        await call('entries.create', input)
+        toast(`${noun} saved (Lot ${input.lotNo})`)
+        props.onSaved()
+        // ready for the next entry: keep date, party, quality and whether GST applies.
+        // An override is for one entry only, so the next entry starts at the Settings rate again.
+        setF(blank({ date: f.date, partyId: f.partyId, qualityId: f.qualityId, gstApplicable: f.gstApplicable }))
+        setErrors({})
+        setTimeout(() => lotRef.current?.focus(), 0)
+      }
+    } catch (err) {
+      setFormError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const money = (v: number | undefined): string => (calc && calc.hasRate && v !== undefined ? formatAmount(v) : '—')
+
+  return (
+    <Modal title={`${props.entry ? 'Edit' : 'New'} ${noun}`} onClose={props.onClose} wide>
+      <Form onSubmit={() => void save()} className="entry-form">
+        <div className="grid-form">
+          <Field label="Date" error={errors.date}>
+            <input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} autoFocus={!props.entry} />
+          </Field>
+          <Field label="Lot No." error={errors.lotNo}>
+            <IntInput ref={lotRef} value={f.lotNo} onChange={(v) => set('lotNo', v)} autoFocus={!!props.entry} />
+          </Field>
+          <Field label={isSale ? 'Customer' : 'Supplier'} error={errors.partyId} className="span-2">
+            <PartyCombobox parties={props.parties} value={f.partyId} onChange={(id) => set('partyId', id)} />
+          </Field>
+
+          <div className={`field span-3 ${errors.qualityId ? 'has-error' : ''}`}>
+            <span>Quality</span>
+            <QualityCombobox
+              qualities={props.qualities}
+              value={f.qualityId}
+              onChange={(id) => set('qualityId', id)}
+              onAdded={props.onQualityAdded}
+            />
+            {errors.qualityId && <small className="field-error">{errors.qualityId}</small>}
+          </div>
+          {isSale && (
+            <Field label="PO" error={errors.po}>
+              <input value={f.po} onChange={(e) => set('po', e.target.value)} maxLength={60} />
+            </Field>
+          )}
+
+          <Field label="Meters" error={errors.meters} className="row-start">
+            <DecimalInput value={f.meters} onChange={(v) => set('meters', v)} />
+          </Field>
+          <Field label="L-Short (m)" error={errors.lShort}>
+            <DecimalInput value={f.lShort} onChange={(v) => set('lShort', v)} />
+          </Field>
+          <Field label="Rejection (m)" error={errors.rejection}>
+            <DecimalInput value={f.rejection} onChange={(v) => set('rejection', v)} />
+          </Field>
+          <Calc label="Net Meters" value={calc ? formatMeters(calc.netMetersCm) : '—'} />
+
+          <Field label="Rate (Rs / m)" error={errors.rate}>
+            <DecimalInput value={f.rate} onChange={(v) => set('rate', v)} />
+          </Field>
+          <label className="field check">
+            <span>GST Applicable</span>
+            <input
+              type="checkbox"
+              checked={f.gstApplicable}
+              onChange={(e) => set('gstApplicable', e.target.checked)}
+            />
+          </label>
+          {f.gstApplicable && (
+            <div className={`field ${errors.gstPct ? 'has-error' : ''}`}>
+              <span>GST %</span>
+              <div className="gst-rate">
+                <DecimalInput
+                  ref={gstRef}
+                  aria-label="GST %"
+                  value={f.gstOverride ? f.gstPct : toEditText(baseBp)}
+                  onChange={(v) => set('gstPct', v)}
+                  readOnly={!f.gstOverride}
+                  tabIndex={f.gstOverride ? 0 : -1}
+                />
+                <label className="inline-check" title="Use a different GST rate for this entry only">
+                  <input type="checkbox" checked={f.gstOverride} onChange={(e) => toggleOverride(e.target.checked)} />
+                  Override
+                </label>
+              </div>
+              {errors.gstPct ? (
+                <small className="field-error">{errors.gstPct}</small>
+              ) : (
+                <small className="field-hint">
+                  {f.gstOverride
+                    ? 'This entry only'
+                    : usingSavedRate
+                      ? baseBp === settings.defaultGstBp
+                        ? 'Rate saved on this entry'
+                        : `Saved rate (Settings now ${formatPercent(settings.defaultGstBp)}%)`
+                      : 'From Settings'}
+                </small>
+              )}
+            </div>
+          )}
+          <Field label="Remarks" className={f.gstApplicable ? '' : 'span-2'}>
+            <input value={f.remarks} onChange={(e) => set('remarks', e.target.value)} maxLength={300} />
+          </Field>
+        </div>
+
+        <div className="totals-strip">
+          <Calc label="Total (Without GST)" value={money(calc?.amountExGstPaisa)} />
+          {f.gstApplicable && <Calc label="GST Amount" value={money(calc?.gstAmountPaisa)} />}
+          <Calc label="Total (With GST)" value={money(calc?.amountIncGstPaisa)} strong />
+        </div>
+
+        {formError && <div className="form-error">{formError}</div>}
+        <div className="actions">
+          <span className="muted small">Enter = Save · Esc = Close{props.entry ? '' : ' · form stays open for the next entry'}</span>
+          <button type="button" onClick={props.onClose}>
+            Close
+          </button>
+          <button type="submit" className="primary" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </Form>
+    </Modal>
+  )
+}

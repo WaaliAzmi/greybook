@@ -1,0 +1,38 @@
+appId: com.greybook.desktop
+productName: GreyBook
+copyright: Copyright © GreyBook
+directories:
+  buildResources: build
+  output: dist
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!tests/*'
+  - '!dist/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!vitest.config.mts'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!{.gitignore,README.md,electron-builder.yml}'
+  - '!build/*'
+# better-sqlite3 ships N-API prebuilt binaries that work in Electron as-is,
+# so there is nothing to recompile. The .node file must live outside the asar.
+npmRebuild: false
+asarUnpack:
+  - node_modules/better-sqlite3/**
+win:
+  # 512x512 PNG; electron-builder turns it into the multi-size .ico for the exe, shortcuts and installer
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: GreyBook
+  uninstallDisplayName: GreyBook
+  deleteAppDataOnUninstall: false

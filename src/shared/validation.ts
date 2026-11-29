@@ -1,0 +1,106 @@
+import { z } from 'zod'
+import { isIsoDate } from './dates'
+
+export { isIsoDate }
+
+const isoDate = z.string().refine(isIsoDate, 'Enter a valid date')
+const optText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .nullable()
+    .transform((s) => (s === null || s.trim() === '' ? null : s.trim()))
+const id = z.number().int().positive()
+/** cap at 1e12 so products of two values stay well inside BigInt → Number range */
+const scaled = z.number().int().nonnegative().max(1_000_000_000_000)
+
+export const usernameSchema = z
+  .string()
+  .trim()
+  .min(3, 'Username must be at least 3 characters')
+  .max(32)
+  .regex(/^[A-Za-z0-9._-]+$/, 'Username may contain letters, digits, dot, dash and underscore only')
+export const passwordSchema = z.string().min(6, 'Password must be at least 6 characters').max(128)
+
+export const credentialsSchema = z.object({ username: usernameSchema, password: passwordSchema })
+export const loginSchema = z.object({ username: z.string().trim().min(1), password: z.string().min(1) })
+
+export const newUserSchema = z.object({
+  username: usernameSchema,
+  password: passwordSchema,
+  role: z.enum(['admin', 'user'])
+})
+
+export const partySchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  type: z.enum(['supplier', 'customer', 'both']),
+  phone: optText(40),
+  address: optText(300),
+  ntnGst: optText(40),
+  openingBalancePaisa: scaled,
+  openingSide: z.enum(['Dr', 'Cr']),
+  isActive: z.boolean()
+})
+
+/** Trim and collapse runs of spaces, so "40  40 76" and "40 40 76" count as the same quality. */
+export const normalizeQualityName = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+export const qualitySchema = z.object({
+  name: z
+    .string()
+    .transform(normalizeQualityName)
+    .pipe(z.string().min(1, 'Quality name is required').max(120, 'Quality name is too long (max 120)')),
+  isActive: z.boolean()
+})
+
+export const tradeEntrySchema = z
+  .object({
+    kind: z.enum(['purchase', 'sale']),
+    date: isoDate,
+    lotNo: z.number().int('Lot No. must be a whole number').positive('Lot No. must be positive').max(2_000_000_000),
+    po: optText(60),
+    partyId: id,
+    qualityId: z.number({ error: 'Select a quality' }).int().positive('Select a quality'),
+    metersCm: scaled.refine((v) => v > 0, 'Meters must be greater than 0'),
+    lShortCm: scaled,
+    rejectionCm: scaled,
+    ratePaisa: scaled.refine((v) => v > 0, 'Rate must be greater than 0'),
+    gstApplicable: z.boolean(),
+    gstRateBp: z.number().int().nonnegative().max(10000, 'GST % cannot exceed 100'),
+    remarks: optText(300)
+  })
+  .superRefine((v, ctx) => {
+    if (v.metersCm - v.lShortCm - v.rejectionCm <= 0) {
+      ctx.addIssue({ code: 'custom', message: 'L-Short + Rejection must be less than Meters', path: ['lShortCm'] })
+    }
+    if (v.kind === 'purchase' && v.po !== null) {
+      ctx.addIssue({ code: 'custom', message: 'PO applies to sales only', path: ['po'] })
+    }
+  })
+  .transform((v) => ({ ...v, gstRateBp: v.gstApplicable ? v.gstRateBp : 0 }))
+
+export const paymentSchema = z.object({
+  direction: z.enum(['received', 'paid']),
+  date: isoDate,
+  partyId: id,
+  amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
+  mode: z.enum(['cash', 'bank', 'cheque', 'online']),
+  reference: optText(80),
+  againstLotNo: z.number().int().positive().max(2_000_000_000).nullable(),
+  remarks: optText(300)
+})
+
+export const settingsSchema = z.object({
+  businessName: z.string().trim().max(120),
+  businessAddress: z.string().trim().max(300),
+  businessPhone: z.string().trim().max(60),
+  defaultGstBp: z.number().int().min(0).max(10000),
+  idleLockMinutes: z.number().int().min(1).max(480),
+  reportPaper: z.enum(['A4', 'Legal'])
+})
+
+/** Turn a zod error into one readable sentence. */
+export function firstIssue(err: z.ZodError): string {
+  const issue = err.issues[0]
+  return issue ? issue.message : 'Invalid input'
+}

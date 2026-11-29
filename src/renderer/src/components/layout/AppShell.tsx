@@ -1,0 +1,76 @@
+import type { ReactNode } from 'react'
+import { NavLink } from 'react-router-dom'
+import { useApp } from '../../context'
+import logoOnDark from '../../assets/logo-on-dark.png'
+
+const NAV: { group: string; items: { to: string; label: string; admin?: boolean }[] }[] = [
+  {
+    group: 'Entries',
+    items: [
+      { to: '/purchases', label: 'Purchases' },
+      { to: '/sales', label: 'Sales' },
+      { to: '/payments/received', label: 'Payments Received' },
+      { to: '/payments/paid', label: 'Payments Paid' },
+      { to: '/parties', label: 'Parties' },
+      { to: '/qualities', label: 'Qualities' }
+    ]
+  },
+  {
+    group: 'Reports',
+    items: [
+      { to: '/reports/ledger', label: 'Party Ledger' },
+      { to: '/reports/sales', label: 'Sales Register' },
+      { to: '/reports/purchases', label: 'Purchase Register' },
+      { to: '/reports/payments', label: 'Payments Ledger' },
+      { to: '/reports/outstanding', label: 'Outstanding Summary' },
+      { to: '/reports/lot', label: 'Lot Report' }
+    ]
+  },
+  {
+    group: 'Admin',
+    items: [
+      { to: '/settings', label: 'Settings' },
+      { to: '/users', label: 'Users', admin: true }
+    ]
+  }
+]
+
+export function AppShell({ children }: { children: ReactNode }): ReactNode {
+  const { user, settings, lock, logout } = useApp()
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <img className="brand-logo" src={logoOnDark} alt="GreyBook" draggable={false} />
+          {settings.businessName && <div className="brand-biz">{settings.businessName}</div>}
+        </div>
+        <nav>
+          {NAV.map((g) => (
+            <div key={g.group} className="nav-group">
+              <div className="nav-title">{g.group}</div>
+              {g.items
+                .filter((i) => !i.admin || user.role === 'admin')
+                .map((i) => (
+                  <NavLink key={i.to} to={i.to} className={({ isActive }) => (isActive ? 'active' : '')}>
+                    {i.label}
+                  </NavLink>
+                ))}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <div className="who">
+            {user.username} <span className="badge">{user.role}</span>
+          </div>
+          <div className="foot-actions">
+            <button onClick={lock} title="Lock the app now">
+              Lock
+            </button>
+            <button onClick={logout}>Logout</button>
+          </div>
+        </div>
+      </aside>
+      <main className="content">{children}</main>
+    </div>
+  )
+}
