@@ -196,3 +196,7 @@ The schema is in [src/main/db/migrations/](src/main/db/migrations/):
 CHECK constraints make sure stored totals always match their inputs. Parties that have transactions can't be deleted (`ON DELETE RESTRICT`). Mark them inactive instead.
 
 To change the schema, add the next numbered file (`003_*.sql`) to `src/main/db/migrations/` and append it to `MIGRATIONS` in [src/main/db/migrate.ts](src/main/db/migrate.ts). Migrations run automatically at startup.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

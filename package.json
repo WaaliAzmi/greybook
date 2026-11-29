@@ -5,7 +5,7 @@
   "description": "Purchases, sales, payments and party ledgers for a grey cloth wholesale business",
   "main": "./out/main/index.js",
   "author": "GreyBook",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
