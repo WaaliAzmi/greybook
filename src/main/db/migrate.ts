@@ -1,9 +1,10 @@
 import type Database from 'better-sqlite3'
 import m001 from './migrations/001_init.sql?raw'
 import m002 from './migrations/002_qualities.sql?raw'
+import m003 from './migrations/003_seed_qualities.sql?raw'
 
 /** Ordered list; index + 1 is the schema version (PRAGMA user_version). */
-export const MIGRATIONS: string[] = [m001, m002]
+export const MIGRATIONS: string[] = [m001, m002, m003]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 export function migrate(db: Database.Database): void {

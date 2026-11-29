@@ -6,3 +6,7 @@ dist/
 *.db-wal
 *.db-shm
 *.tsbuildinfo
+
+# spreadsheet app lock files
+.~lock.*#
+~$*

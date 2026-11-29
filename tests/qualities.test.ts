@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { configure, migrate, MIGRATIONS } from '../src/main/db/migrate'
+import { configure, migrate, MIGRATIONS, SCHEMA_VERSION } from '../src/main/db/migrate'
 import * as records from '../src/main/services/records'
 import * as reports from '../src/main/services/reports'
 import { listEntries } from '../src/main/db/repos/entries'
@@ -38,6 +38,7 @@ beforeEach(() => {
   db = new Database(':memory:')
   configure(db)
   migrate(db)
+  db.exec("DELETE FROM qualities") // these tests start from an empty list; the starter list is tested below
   customer = records.createParty(db, {
     name: 'Shop',
     type: 'customer',
@@ -245,9 +246,59 @@ describe('upgrading an existing v1 database', () => {
       INSERT INTO trade_entries (kind,date,lot_no,party_id,meters_cm,net_meters_cm,rate_paisa,amount_ex_gst_paisa,amount_inc_gst_paisa)
       VALUES ('sale','2026-01-01',5,1,1000,1000,100,1000,1000);`)
     migrate(old)
-    expect(old.pragma('user_version', { simple: true })).toBe(2)
+    expect(old.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
     const [e] = listEntries(old, { kind: 'sale' })
     expect(e!.lotNo).toBe(5)
     expect(e!.qualityName).toBeNull()
+  })
+})
+
+describe('starter qualities (from data/Grey_Cloth_Qualities.xlsx)', () => {
+  const fresh = (): Database.Database => {
+    const d = new Database(':memory:')
+    configure(d)
+    migrate(d)
+    return d
+  }
+
+  it('a new database already has the full list, all active', () => {
+    const d = fresh()
+    const list = listQualities(d)
+    expect(list).toHaveLength(2179)
+    expect(list.every((q) => q.isActive && q.entryCount === 0)).toBe(true)
+    const names = new Set(list.map((q) => q.name))
+    expect(names.has('40x40 / 133x72, 48" CVC 1/1 Auto Jet')).toBe(true)
+    expect(names.has('100x100 / 92x88, 67" Cotton 1/1 Shuttle')).toBe(true)
+  })
+
+  it('starter qualities can be used on entries straight away', () => {
+    const d = fresh()
+    const q = listQualities(d).find((x) => x.name === '40x40 / 133x72, 48" CVC 1/1 Auto Jet')!
+    const shop = records.createParty(d, {
+      name: 'Shop', type: 'customer', phone: null, address: null, ntnGst: null,
+      openingBalancePaisa: 0, openingSide: 'Dr', isActive: true
+    }).id
+    const e = records.createEntry(d, {
+      kind: 'sale', date: '2026-01-10', lotNo: 1, po: null, partyId: shop, qualityId: q.id,
+      metersCm: 1000, lShortCm: 0, rejectionCm: 0, ratePaisa: 100, gstApplicable: false, gstRateBp: 0, remarks: null
+    }, null)
+    expect(e.qualityName).toBe(q.name)
+  })
+
+  it('upgrading a database keeps existing qualities and does not duplicate them', () => {
+    const d = new Database(':memory:')
+    configure(d)
+    d.exec(MIGRATIONS[0]!)
+    d.exec(MIGRATIONS[1]!)
+    d.pragma('user_version = 2')
+    // the user had already saved one of the starter qualities, in different letter case, plus their own
+    d.exec(`INSERT INTO qualities (name) VALUES ('40X40 / 133X72, 48" cvc 1/1 auto jet'), ('My Own Quality')`)
+    migrate(d)
+    const list = listQualities(d)
+    expect(list).toHaveLength(2179 + 1)
+    expect(list.some((q) => q.name === '40X40 / 133X72, 48" cvc 1/1 auto jet')).toBe(true) // kept as the user typed it
+    expect(list.some((q) => q.name === 'My Own Quality')).toBe(true)
+    migrate(d) // running again changes nothing
+    expect(listQualities(d)).toHaveLength(2180)
   })
 })

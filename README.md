@@ -7,7 +7,9 @@ Built with Electron, React and TypeScript, with SQLite through better-sqlite3.
 ## Features
 
 - **Purchases and Sales.** Each has its own list screen and entry form. You enter Lot No., PO (sales only), Meters, L-Short, Rejection, Rate and GST. Totals calculate live as you type, and money is rounded to the paisa.
-- **Qualities.** These are saved cloth qualities such as `40 40 76 86 90" Cotton 1/4 Auto-Jet`.
+- **Qualities.** These are saved cloth qualities such as `40x40 / 133x72, 48" CVC 1/1 Auto Jet`.
+  - The app comes with a **starter list of 2,179 grey cloth qualities**, taken from [data/Grey_Cloth_Qualities.xlsx](data/Grey_Cloth_Qualities.xlsx). New installs have them from the start, and existing databases get them on the next launch. A quality you'd already saved under the same name (in any letter case) is kept as you typed it, not duplicated.
+  - Qualities you don't trade can be hidden: edit them on the Qualities screen and untick **Active**.
   - Every purchase and sale must have a Quality, chosen from the saved list (it autocompletes). Entries saved before qualities were added have none, and need one the next time they are edited.
   - To add a quality, type it in a Purchase or Sale form and press Enter on **+ Save new quality**, or add it on the **Qualities** screen.
   - Extra spaces and letter case are ignored, so near-duplicates are refused.
@@ -184,6 +186,9 @@ src/
   preload/       Exposes a single call(method, input) function to the UI
   renderer/      React UI: pages, components, hooks
 tests/           Vitest unit and database tests
+data/            Grey_Cloth_Qualities.xlsx: source of the starter qualities list
+scripts/         generate-quality-seed.mjs: turns that spreadsheet into a migration
+build/           App icon and original logo files (used by the installer, not shipped in the app)
 ```
 
 ### Database schema
@@ -192,6 +197,9 @@ The schema is in [src/main/db/migrations/](src/main/db/migrations/):
 
 - `001_init.sql` creates `users`, `parties`, `trade_entries` (purchases and sales, told apart by `kind`), `payments` (received and paid, told apart by `direction`) and `settings`.
 - `002_qualities.sql` adds the `qualities` table and `trade_entries.quality_id`. The column is nullable for entries saved before qualities existed; the app requires it on every save.
+- `003_seed_qualities.sql` adds the starter qualities. It is **generated** from `data/Grey_Cloth_Qualities.xlsx` (column A of the "Qualities" sheet) by `npm run seed:qualities`; don't edit it by hand.
+
+**Changing the starter list:** a migration runs only once per database, so after a release has shipped `003`, don't edit it. Add a new migration instead (for example `004_more_qualities.sql` with `INSERT OR IGNORE INTO qualities (name) VALUES (...)`). Before that release, you can edit the spreadsheet and run `npm run seed:qualities` again.
 
 CHECK constraints make sure stored totals always match their inputs. Parties that have transactions can't be deleted (`ON DELETE RESTRICT`). Mark them inactive instead.
 
