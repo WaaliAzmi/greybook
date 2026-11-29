@@ -199,4 +199,4 @@ To change the schema, add the next numbered file (`003_*.sql`) to `src/main/db/m
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Copyright 2026 WaaliAzmi. Licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).

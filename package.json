@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Purchases, sales, payments and party ledgers for a grey cloth wholesale business",
   "main": "./out/main/index.js",
-  "author": "GreyBook",
+  "author": "WaaliAzmi",
   "license": "Apache-2.0",
   "private": true,
   "scripts": {

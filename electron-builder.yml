@@ -1,6 +1,6 @@
 appId: com.greybook.desktop
 productName: GreyBook
-copyright: Copyright © GreyBook
+copyright: Copyright © 2026 WaaliAzmi
 directories:
   buildResources: build
   output: dist
