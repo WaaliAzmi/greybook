@@ -14,6 +14,10 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   - '!{.gitignore,README.md,electron-builder.yml}'
   - '!build/*'
+  # folders that are not part of the desktop app
+  - '!cloud/**/*'
+  - '!data/**/*'
+  - '!scripts/**/*'
 # better-sqlite3 ships N-API prebuilt binaries that work in Electron as-is,
 # so there is nothing to recompile. The .node file must live outside the asar.
 npmRebuild: false

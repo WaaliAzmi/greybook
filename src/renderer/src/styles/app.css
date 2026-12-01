@@ -150,7 +150,7 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 .sidebar nav a:hover { background: #283447; color: #fff; }
 .sidebar nav a.active { background: var(--side-active); color: #fff; border-left-color: #7fb0e0; }
 .sidebar-foot { border-top: 1px solid #2d3748; padding: 10px 12px; }
-.who { color: #fff; margin-bottom: 8px; }
+.who { color: #fff; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { font-size: 10px; background: #475569; padding: 1px 6px; border-radius: 8px; margin-left: 4px; text-transform: uppercase; }
 .foot-actions { display: flex; gap: 6px; }
 .foot-actions button { flex: 1; background: transparent; color: var(--side-text); border-color: #475569; }

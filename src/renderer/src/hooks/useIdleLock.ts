@@ -25,3 +25,9 @@ export function useIdleLock(minutes: number, active: boolean, onIdle: () => void
     }
   }, [minutes, active])
 }
+
+/** Locks after the idle period; render it once inside the signed-in app. */
+export function IdleWatcher(props: { minutes: number; active: boolean; onIdle: () => void }): null {
+  useIdleLock(props.minutes, props.active, props.onIdle)
+  return null
+}

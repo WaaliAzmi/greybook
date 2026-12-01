@@ -5,6 +5,7 @@ import { call, errorText } from '../../api'
 import { useApp } from '../../context'
 import { Field, Form } from '../../components/Form'
 import { DecimalInput, IntInput } from '../../components/inputs'
+import { getPlatform } from '../../platform'
 
 export function SettingsPage(): ReactNode {
   const { user, settings, reloadSettings, toast } = useApp()
@@ -102,6 +103,15 @@ export function SettingsPage(): ReactNode {
         </Form>
       </section>
 
+      {getPlatform().kind === 'web' ? (
+        <section className="card">
+          <h2>Your data</h2>
+          <p className="muted small">
+            Your records are stored securely in the cloud and backed up automatically. Any report can be saved as Excel or
+            PDF from its page.
+          </p>
+        </section>
+      ) : (
       <section className="card">
         <h2>Backup and restore</h2>
         <p className="muted small">
@@ -124,6 +134,7 @@ export function SettingsPage(): ReactNode {
           </p>
         )}
       </section>
+      )}
 
       <ChangePassword />
     </div>
@@ -141,7 +152,7 @@ function ChangePassword(): ReactNode {
     setError(null)
     if (next !== confirm) return setError('New passwords do not match.')
     try {
-      await call('auth.changePassword', { currentPassword: current, newPassword: next })
+      await getPlatform().changePassword(current, next)
       setCurrent('')
       setNext('')
       setConfirm('')

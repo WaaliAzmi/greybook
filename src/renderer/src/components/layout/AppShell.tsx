@@ -3,7 +3,20 @@ import { NavLink } from 'react-router-dom'
 import { useApp } from '../../context'
 import logoOnDark from '../../assets/logo-on-dark.png'
 
-const NAV: { group: string; items: { to: string; label: string; admin?: boolean }[] }[] = [
+export interface NavItem {
+  to: string
+  label: string
+  /** shown to admins only */
+  admin?: boolean
+}
+
+/** The desktop app's Admin menu; another front end can pass its own. */
+export const DESKTOP_ADMIN_NAV: NavItem[] = [
+  { to: '/settings', label: 'Settings' },
+  { to: '/users', label: 'Users', admin: true }
+]
+
+const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Entries',
     items: [
@@ -25,18 +38,21 @@ const NAV: { group: string; items: { to: string; label: string; admin?: boolean 
       { to: '/reports/outstanding', label: 'Outstanding Summary' },
       { to: '/reports/lot', label: 'Lot Report' }
     ]
-  },
-  {
-    group: 'Admin',
-    items: [
-      { to: '/settings', label: 'Settings' },
-      { to: '/users', label: 'Users', admin: true }
-    ]
   }
 ]
 
-export function AppShell({ children }: { children: ReactNode }): ReactNode {
+export function AppShell({
+  children,
+  adminNav = DESKTOP_ADMIN_NAV,
+  banner
+}: {
+  children: ReactNode
+  adminNav?: NavItem[]
+  /** an optional notice shown above every page */
+  banner?: ReactNode
+}): ReactNode {
   const { user, settings, lock, logout } = useApp()
+  const groups = [...NAV, { group: 'Admin', items: adminNav }]
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -45,7 +61,7 @@ export function AppShell({ children }: { children: ReactNode }): ReactNode {
           {settings.businessName && <div className="brand-biz">{settings.businessName}</div>}
         </div>
         <nav>
-          {NAV.map((g) => (
+          {groups.map((g) => (
             <div key={g.group} className="nav-group">
               <div className="nav-title">{g.group}</div>
               {g.items
@@ -59,7 +75,7 @@ export function AppShell({ children }: { children: ReactNode }): ReactNode {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <div className="who">
+          <div className="who" title={user.username}>
             {user.username} <span className="badge">{user.role}</span>
           </div>
           <div className="foot-actions">
@@ -70,7 +86,10 @@ export function AppShell({ children }: { children: ReactNode }): ReactNode {
           </div>
         </div>
       </aside>
-      <main className="content">{children}</main>
+      <main className="content">
+        {banner && <div className="app-banner">{banner}</div>}
+        {children}
+      </main>
     </div>
   )
 }

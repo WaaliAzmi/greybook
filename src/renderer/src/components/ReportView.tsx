@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { formatCell, isNumericType, type ReportDoc, type ReportSection } from '@shared/report'
-import { call, errorText } from '../api'
+import { errorText } from '../api'
 import { useApp } from '../context'
+import { getPlatform } from '../platform'
 
 function Section({ s }: { s: ReportSection }): ReactNode {
   return (
@@ -97,13 +98,15 @@ export function ReportToolbar({ doc }: { doc: ReportDoc | null }): ReactNode {
     if (!doc) return
     setBusy(true)
     try {
-      if (kind === 'print') {
-        await call('export.print', { doc })
-      } else {
-        const path = await call(kind === 'xlsx' ? 'export.xlsx' : 'export.pdf', { doc })
-        if (path) {
-          toast(`Saved ${path}`, 'ok', { label: 'Open', run: () => void call('system.openPath', { path }) })
-        }
+      const platform = getPlatform()
+      const result = await platform.exportReport(kind, doc)
+      if (result) {
+        const path = result.openPath
+        toast(
+          result.message,
+          'ok',
+          path && platform.openPath ? { label: 'Open', run: () => void platform.openPath!(path) } : undefined
+        )
       }
     } catch (err) {
       toast(errorText(err), 'error')
