@@ -207,4 +207,4 @@ To change the schema, add the next numbered file (`003_*.sql`) to `src/main/db/m
 
 ## License
 
-Copyright 2026 WaaliAzmi. Licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).
+Copyright 2026 Wajid Ali (trading as WaaliAzmi). Licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).
