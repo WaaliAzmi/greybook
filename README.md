@@ -52,7 +52,10 @@ Built with Electron, React and TypeScript, with SQLite through better-sqlite3.
 | Any form | `Enter` | Save |
 | Any form | `Esc` | Close |
 | Party dropdown | type, then `↑`/`↓` and `Enter` or `Tab` | Choose a party |
+| Date boxes | type `05/11/2026`, `5.11.26` or `05112026`; `↑` / `↓`; `T` | Enter a date; next / previous day; today |
 | Confirm dialogs | — | **Cancel** has focus, so pressing Enter by accident never deletes anything |
+
+Dates are shown and typed as **dd/mm/yyyy** everywhere: lists, forms, reports, prints, PDF and Excel.
 
 When you save a **new** purchase or sale, the form stays open for the next entry. Date, party, quality and GST settings are kept, and the cursor goes back to Lot No.
 

@@ -313,3 +313,8 @@ table.grid.report th, table.grid.report td { padding: 4px 6px; }
 .pick-table td.check, .pick-table th.check { width: 28px; text-align: center; }
 .pick-table td.share input { width: 80px; text-align: right; }
 .summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+
+/* dd/mm/yyyy date boxes (same on every computer, unlike the browser's date picker) */
+input.date-input { width: 11ch; min-width: 110px; font-variant-numeric: tabular-nums; }
+.grid-form input.date-input { width: 100%; }
+input.date-input.invalid { border-color: var(--danger); background: var(--danger-soft); }

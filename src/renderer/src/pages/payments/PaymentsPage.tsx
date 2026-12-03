@@ -15,7 +15,7 @@ import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
 import { Field, Form } from '../../components/Form'
-import { DateRange, DecimalInput, IntInput } from '../../components/inputs'
+import { DateInput, DateRange, DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
 import { useAltKey } from '../../hooks/useHotkey'
@@ -170,7 +170,7 @@ function PaymentForm(props: {
       <Form onSubmit={() => void save()}>
         <div className="grid-form cols-2">
           <Field label="Date" error={errors.date}>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} autoFocus />
+            <DateInput value={date} onChange={setDate} autoFocus />
           </Field>
           <Field label="Amount (Rs)" error={errors.amount}>
             <DecimalInput value={amount} onChange={setAmount} />

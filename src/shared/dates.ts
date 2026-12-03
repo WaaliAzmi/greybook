@@ -8,11 +8,35 @@ export function today(): string {
   return toIsoDate(new Date())
 }
 
-/** 'YYYY-MM-DD' → 'DD-MM-YYYY' */
+/** 'YYYY-MM-DD' → 'DD/MM/YYYY', the date format used everywhere in the app */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return ''
   const [y, m, d] = iso.slice(0, 10).split('-')
-  return y && m && d ? `${d}-${m}-${y}` : iso
+  return y && m && d ? `${d}/${m}/${y}` : iso
+}
+
+/**
+ * A typed day-first date → 'YYYY-MM-DD', or null if it isn't a complete, real date.
+ * Accepts dd/mm/yyyy with / . - or space between the parts, d/m/yy (yy → 20yy),
+ * and digits only: ddmmyyyy or ddmmyy.
+ */
+export function parseDayFirst(text: string): string | null {
+  const t = text.trim()
+  let parts: string[] | null = null
+  const sep = t.match(/^(\d{1,2})[/.\-\s](\d{1,2})[/.\-\s](\d{2}|\d{4})$/)
+  if (sep) parts = [sep[1]!, sep[2]!, sep[3]!]
+  else if (/^\d{8}$/.test(t)) parts = [t.slice(0, 2), t.slice(2, 4), t.slice(4)]
+  else if (/^\d{6}$/.test(t)) parts = [t.slice(0, 2), t.slice(2, 4), t.slice(4)]
+  if (!parts) return null
+  const [d, m, y] = parts as [string, string, string]
+  const iso = `${y.length === 2 ? '20' + y : y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`
+  return isIsoDate(iso) ? iso : null
+}
+
+/** ISO date moved by a number of days. */
+export function addDays(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number) as [number, number, number]
+  return toIsoDate(new Date(y, m - 1, d + n))
 }
 
 export function monthStart(iso = today()): string {

@@ -17,7 +17,7 @@ import { isIsoDate } from '@shared/dates'
 import { call, errorText } from '../../api'
 import { useApp } from '../../context'
 import { Calc, Field, Form } from '../../components/Form'
-import { DecimalInput, IntInput } from '../../components/inputs'
+import { DateInput, DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
 
@@ -252,7 +252,7 @@ export function TradeEntryForm(props: {
       <Form onSubmit={() => void save()} className="entry-form">
         <div className="grid-form">
           <Field label="Date" error={errors.date}>
-            <input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} autoFocus={!props.entry} />
+            <DateInput value={f.date} onChange={(v) => set('date', v)} autoFocus={!props.entry} />
           </Field>
           <Field label="Lot No. (optional)" error={errors.lotNo}>
             <IntInput ref={lotRef} value={f.lotNo} onChange={(v) => set('lotNo', v)} autoFocus={!!props.entry} />

@@ -3,6 +3,7 @@ import { today } from '@shared/dates'
 import { call } from '../../api'
 import { useLoader } from '../../context'
 import { QualityCombobox } from '../../components/QualityCombobox'
+import { DateInput } from '../../components/inputs'
 import { outstandingDoc } from './docs'
 import { ReportPage } from './ReportPage'
 
@@ -24,7 +25,7 @@ export function OutstandingPage(): ReactNode {
         <>
           <label className="field inline">
             <span>As of</span>
-            <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+            <DateInput value={asOf} onChange={setAsOf} />
           </label>
           <label className="field inline grow">
             <span>Quality</span>
