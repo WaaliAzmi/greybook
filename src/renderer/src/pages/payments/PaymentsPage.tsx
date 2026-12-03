@@ -39,7 +39,8 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
   const [editing, setEditing] = useState<Payment | 'new' | null>(null)
 
   const parties = useLoader(
-    () => call('parties.list', { usage: received ? 'customer' : 'supplier', includeInactive: true }),
+    // investors take part both ways: capital received from them, returns paid to them
+    () => call('parties.list', { usage: received ? 'customer' : 'supplier', includeInvestors: true, includeInactive: true }),
     [direction]
   )
   const list = useLoader(
@@ -82,7 +83,7 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
       <div className="filters">
         <DateRange from={from} to={to} onChange={(a, b) => (setFrom(a), setTo(b))} />
         <label className="field inline grow">
-          <span>{received ? 'Customer' : 'Supplier'}</span>
+          <span>Party</span>
           <PartyCombobox parties={parties.data ?? []} value={partyId} onChange={setPartyId} placeholder="All" allowClear />
         </label>
       </div>
@@ -174,7 +175,13 @@ function PaymentForm(props: {
           <Field label="Amount (Rs)" error={errors.amount}>
             <DecimalInput value={amount} onChange={setAmount} />
           </Field>
-          <Field label={props.direction === 'received' ? 'Received from (Customer)' : 'Paid to (Supplier)'} error={errors.party} className="span-2">
+          <Field
+            label={
+              props.direction === 'received' ? 'Received from (Customer or Investor)' : 'Paid to (Supplier or Investor)'
+            }
+            error={errors.party}
+            className="span-2"
+          >
             <PartyCombobox parties={props.parties} value={partyId} onChange={setPartyId} />
           </Field>
           <Field label="Mode">

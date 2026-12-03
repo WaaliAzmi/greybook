@@ -1,5 +1,5 @@
 export type Role = 'admin' | 'user'
-export type PartyType = 'supplier' | 'customer' | 'both'
+export type PartyType = 'supplier' | 'customer' | 'both' | 'investor'
 export type Side = 'Dr' | 'Cr'
 export type TradeKind = 'purchase' | 'sale'
 export type PaymentDirection = 'received' | 'paid'
@@ -12,6 +12,16 @@ export const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
   cheque: 'Cheque',
   online: 'Online'
 }
+
+export const PARTY_TYPE_LABEL: Record<PartyType, string> = {
+  supplier: 'Supplier',
+  customer: 'Customer',
+  both: 'Both',
+  investor: 'Investor'
+}
+
+/** 100% in basis points: an investor's share of a purchase is 1..10000 */
+export const FULL_SHARE_BP = 10000
 
 export interface SessionUser {
   id: number
@@ -52,10 +62,24 @@ export interface Quality {
   entryCount: number
 }
 
+/** One investor's share of a purchase. */
+export interface InvestorShareInput {
+  investorId: number
+  /** share of the purchase total (with GST) in basis points: 2500 = 25% */
+  shareBp: number
+}
+
+export interface PurchaseInvestor extends InvestorShareInput {
+  investorName: string
+  /** shareBp of the purchase's total with GST, rounded to the paisa */
+  amountPaisa: number
+}
+
 export interface TradeEntryInput {
   kind: TradeKind
   date: string
-  lotNo: number
+  /** optional: the lot number sometimes comes later */
+  lotNo: number | null
   po: string | null
   partyId: number
   /** required when saving; null only on entries saved before qualities existed */
@@ -67,10 +91,17 @@ export interface TradeEntryInput {
   gstApplicable: boolean
   gstRateBp: number
   remarks: string | null
+  /**
+   * Purchases only: the investors funding it (shares add up to at most 100%; the rest is the
+   * business's own money). Omitted on update = leave the investors as they are.
+   */
+  investors?: InvestorShareInput[]
 }
 
-export interface TradeEntry extends TradeEntryInput {
+export interface TradeEntry extends Omit<TradeEntryInput, 'investors'> {
   id: number
+  /** purchases only; [] for sales */
+  investors: PurchaseInvestor[]
   partyName: string
   qualityName: string | null
   netMetersCm: number
@@ -114,7 +145,13 @@ export interface EntryFilter {
   to?: string
   partyId?: number
   lotNo?: number
+  /** only entries without a Lot No. yet */
+  noLot?: boolean
   qualityId?: number
+  /** purchases funded (in part) by this investor */
+  investorId?: number
+  /** purchases whose investors' shares add up to less than 100% */
+  unfunded?: boolean
 }
 
 export interface PaymentFilter {
@@ -195,6 +232,46 @@ export interface LotReport {
   purchases: TradeEntry[]
   sales: TradeEntry[]
   payments: Payment[]
+}
+
+/** One purchase an investor has a share in. */
+export interface InvestmentRow {
+  entryId: number
+  date: string
+  lotNo: number | null
+  supplierName: string
+  qualityName: string | null
+  netMetersCm: number
+  /** the whole purchase, with GST */
+  purchasePaisa: number
+  shareBp: number
+  /** the investor's part of the purchase */
+  amountPaisa: number
+  /** all investors' shares of this purchase together */
+  totalShareBp: number
+}
+
+/**
+ * Investor statement. Purchases are what the investor's money funded (they don't change the
+ * balance); the balance is the investor's account: opening + paid to them − received from them
+ * (negative = Cr = we owe the investor).
+ */
+export interface InvestorReport {
+  investor: Party
+  /** null = from the beginning */
+  from: string | null
+  to: string
+  purchases: InvestmentRow[]
+  investedPaisa: number
+  payments: Payment[]
+  /** signed (+ Dr, − Cr): opening balance plus payments before `from` */
+  openingPaisa: number
+  /** capital received from the investor in the period */
+  receivedPaisa: number
+  /** returns / profit paid to the investor in the period */
+  paidPaisa: number
+  /** signed balance at `to` */
+  closingPaisa: number
 }
 
 export interface BackupResult {

@@ -25,6 +25,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/payments/received', label: 'Payments Received' },
       { to: '/payments/paid', label: 'Payments Paid' },
       { to: '/parties', label: 'Parties' },
+      { to: '/investors', label: 'Investors' },
       { to: '/qualities', label: 'Qualities' }
     ]
   },
@@ -36,7 +37,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/reports/purchases', label: 'Purchase Register' },
       { to: '/reports/payments', label: 'Payments Ledger' },
       { to: '/reports/outstanding', label: 'Outstanding Summary' },
-      { to: '/reports/lot', label: 'Lot Report' }
+      { to: '/reports/lot', label: 'Lot Report' },
+      { to: '/reports/investor', label: 'Investor Statement' }
     ]
   }
 ]

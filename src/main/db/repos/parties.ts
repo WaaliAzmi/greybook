@@ -25,15 +25,20 @@ export const mapParty = (r: PartyRow): Party => ({
   isActive: r.is_active === 1
 })
 
-/** usage 'supplier' → suppliers + both; 'customer' → customers + both */
+/**
+ * usage 'supplier' → suppliers + both; 'customer' → customers + both; 'investor' → investors.
+ * includeInvestors adds investors to a supplier/customer list (payments go both ways with them).
+ */
 export function listParties(
   db: Database.Database,
-  opts: { usage?: 'supplier' | 'customer'; includeInactive?: boolean } = {}
+  opts: { usage?: 'supplier' | 'customer' | 'investor'; includeInvestors?: boolean; includeInactive?: boolean } = {}
 ): Party[] {
   const where: string[] = []
   const params: unknown[] = []
-  if (opts.usage) {
-    where.push("type IN (?, 'both')")
+  if (opts.usage === 'investor') {
+    where.push("type = 'investor'")
+  } else if (opts.usage) {
+    where.push(opts.includeInvestors ? "type IN (?, 'both', 'investor')" : "type IN (?, 'both')")
     params.push(opts.usage)
   }
   if (!opts.includeInactive) where.push('is_active = 1')
@@ -73,20 +78,37 @@ export function deleteParty(db: Database.Database, id: number): void {
   db.prepare('DELETE FROM parties WHERE id = ?').run(id)
 }
 
+export interface PartyUsage {
+  asSupplier: boolean
+  asCustomer: boolean
+  /** has purchases or sales of its own */
+  hasTrades: boolean
+  hasPayments: boolean
+  /** has a share in at least one purchase */
+  hasInvestments: boolean
+  any: boolean
+}
+
 /** What a party has been used for: drives which type changes are allowed. */
-export function partyUsage(db: Database.Database, id: number): { asSupplier: boolean; asCustomer: boolean; any: boolean } {
+export function partyUsage(db: Database.Database, id: number): PartyUsage {
   const r = db
     .prepare(
       `SELECT
          EXISTS(SELECT 1 FROM trade_entries WHERE party_id=@id AND kind='purchase')
            OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND direction='paid') AS asSupplier,
          EXISTS(SELECT 1 FROM trade_entries WHERE party_id=@id AND kind='sale')
-           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND direction='received') AS asCustomer`
+           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND direction='received') AS asCustomer,
+         EXISTS(SELECT 1 FROM trade_entries WHERE party_id=@id) AS hasTrades,
+         EXISTS(SELECT 1 FROM payments WHERE party_id=@id) AS hasPayments,
+         EXISTS(SELECT 1 FROM purchase_investors WHERE investor_id=@id) AS hasInvestments`
     )
-    .get({ id }) as { asSupplier: number; asCustomer: number }
-  return {
+    .get({ id }) as { asSupplier: number; asCustomer: number; hasTrades: number; hasPayments: number; hasInvestments: number }
+  const usage = {
     asSupplier: r.asSupplier === 1,
     asCustomer: r.asCustomer === 1,
-    any: r.asSupplier === 1 || r.asCustomer === 1
+    hasTrades: r.hasTrades === 1,
+    hasPayments: r.hasPayments === 1,
+    hasInvestments: r.hasInvestments === 1
   }
+  return { ...usage, any: usage.hasTrades || usage.hasPayments || usage.hasInvestments }
 }

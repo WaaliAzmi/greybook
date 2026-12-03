@@ -33,7 +33,7 @@ export const newUserSchema = z.object({
 
 export const partySchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(120),
-  type: z.enum(['supplier', 'customer', 'both']),
+  type: z.enum(['supplier', 'customer', 'both', 'investor']),
   phone: optText(40),
   address: optText(300),
   ntnGst: optText(40),
@@ -53,11 +53,36 @@ export const qualitySchema = z.object({
   isActive: z.boolean()
 })
 
+/** An investor's share of a purchase: 0.01% to 100%, in basis points. */
+export const shareBpSchema = z
+  .number({ error: 'Enter a share %' })
+  .int('Share % can have at most 2 decimals')
+  .positive('Share % must be greater than 0')
+  .max(10000, 'Share % cannot exceed 100')
+
+const investorSharesSchema = z
+  .array(z.object({ investorId: id, shareBp: shareBpSchema }))
+  .max(50)
+  .superRefine((list, ctx) => {
+    const ids = list.map((x) => x.investorId)
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: 'custom', message: 'Each investor can be added only once' })
+    }
+    if (list.reduce((n, x) => n + x.shareBp, 0) > 10000) {
+      ctx.addIssue({ code: 'custom', message: "Investors' shares add up to more than 100%" })
+    }
+  })
+
 export const tradeEntrySchema = z
   .object({
     kind: z.enum(['purchase', 'sale']),
     date: isoDate,
-    lotNo: z.number().int('Lot No. must be a whole number').positive('Lot No. must be positive').max(2_000_000_000),
+    lotNo: z
+      .number()
+      .int('Lot No. must be a whole number')
+      .positive('Lot No. must be positive')
+      .max(2_000_000_000)
+      .nullable(),
     po: optText(60),
     partyId: id,
     qualityId: z.number({ error: 'Select a quality' }).int().positive('Select a quality'),
@@ -67,9 +92,13 @@ export const tradeEntrySchema = z
     ratePaisa: scaled.refine((v) => v > 0, 'Rate must be greater than 0'),
     gstApplicable: z.boolean(),
     gstRateBp: z.number().int().nonnegative().max(10000, 'GST % cannot exceed 100'),
-    remarks: optText(300)
+    remarks: optText(300),
+    investors: investorSharesSchema.optional()
   })
   .superRefine((v, ctx) => {
+    if (v.kind === 'sale' && v.investors && v.investors.length > 0) {
+      ctx.addIssue({ code: 'custom', message: 'Investors apply to purchases only', path: ['investors'] })
+    }
     if (v.metersCm - v.lShortCm - v.rejectionCm <= 0) {
       ctx.addIssue({ code: 'custom', message: 'L-Short + Rejection must be less than Meters', path: ['lShortCm'] })
     }
@@ -78,6 +107,16 @@ export const tradeEntrySchema = z
     }
   })
   .transform((v) => ({ ...v, gstRateBp: v.gstApplicable ? v.gstRateBp : 0 }))
+
+/** Attach purchases to an investor (or change the investor's share of them). */
+export const attachInvestmentsSchema = z.object({
+  investorId: id,
+  items: z
+    .array(z.object({ entryId: id, shareBp: shareBpSchema }))
+    .min(1, 'Select at least one purchase')
+    .max(500)
+    .refine((items) => new Set(items.map((i) => i.entryId)).size === items.length, 'A purchase is listed twice')
+})
 
 export const paymentSchema = z.object({
   direction: z.enum(['received', 'paid']),

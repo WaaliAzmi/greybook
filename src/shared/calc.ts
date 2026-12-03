@@ -48,6 +48,12 @@ export function gstFor(amountPaisa: number, gstRateBp: number): number {
   return divRoundHalfUp(BigInt(amountPaisa) * BigInt(gstRateBp), 10000n)
 }
 
+/** An investor's part of a purchase: amount × share% (basis points), rounded to the paisa. */
+export function shareOf(amountPaisa: number, shareBp: number): number {
+  if (amountPaisa <= 0 || shareBp <= 0) return 0
+  return divRoundHalfUp(BigInt(amountPaisa) * BigInt(shareBp), 10000n)
+}
+
 export function calculateTrade(input: TradeCalcInput): TradeCalcResult {
   const netMetersCm = netMeters(input.metersCm, input.lShortCm, input.rejectionCm)
   const amountExGstPaisa = amountForMeters(netMetersCm, input.ratePaisa)

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { monthStart, today } from '@shared/dates'
+import { formatPercent } from '@shared/money'
 import type { Quality, TradeEntry, TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { call, errorText } from '../../api'
@@ -25,7 +26,14 @@ export function tradeColumns(kind: TradeKind): DataColumn<TradeEntry>[] {
     { header: 'GST %', type: 'percent', value: (e) => (e.gstApplicable ? e.gstRateBp : null) },
     { header: 'Total w/o GST', type: 'money', value: (e) => e.amountExGstPaisa },
     { header: 'GST', type: 'money', value: (e) => (e.gstApplicable ? e.gstAmountPaisa : null) },
-    { header: 'Total with GST', type: 'money', value: (e) => e.amountIncGstPaisa }
+    { header: 'Total with GST', type: 'money', value: (e) => e.amountIncGstPaisa },
+    kind === 'purchase'
+      ? {
+          header: 'Investors',
+          type: 'text',
+          value: (e) => e.investors.map((i) => `${i.investorName} ${formatPercent(i.shareBp)}%`).join(', ') || null
+        }
+      : null
   ]
   return cols.filter((c): c is DataColumn<TradeEntry> => c !== null)
 }
@@ -39,6 +47,7 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   const [to, setTo] = useState(today())
   const [partyId, setPartyId] = useState<number | null>(null)
   const [lot, setLot] = useState('')
+  const [noLot, setNoLot] = useState(false)
   const [qualityId, setQualityId] = useState<number | null>(null)
   const [editing, setEditing] = useState<TradeEntry | 'new' | null>(null)
 
@@ -47,6 +56,10 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
     [kind]
   )
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
+  const investors = useLoader(
+    () => (isSale ? Promise.resolve([]) : call('parties.list', { usage: 'investor', includeInactive: true })),
+    [kind]
+  )
   const list = useLoader(
     () =>
       call('entries.list', {
@@ -54,10 +67,11 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
         from: from || undefined,
         to: to || undefined,
         partyId: partyId ?? undefined,
-        lotNo: lot ? Number(lot) : undefined,
+        lotNo: !noLot && lot ? Number(lot) : undefined,
+        noLot: noLot || undefined,
         qualityId: qualityId ?? undefined
       }),
-    [kind, from, to, partyId, lot, qualityId]
+    [kind, from, to, partyId, lot, noLot, qualityId]
   )
   const addQuality = (q: Quality): void =>
     qualities.setData((list) =>
@@ -69,7 +83,12 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   const remove = async (e: TradeEntry): Promise<void> => {
     const ok = await confirm({
       title: `Delete ${isSale ? 'sale' : 'purchase'}?`,
-      message: `Lot ${e.lotNo} · ${e.partyName} · ${e.date}. This cannot be undone.`,
+      message:
+        `${e.lotNo !== null ? `Lot ${e.lotNo}` : 'No Lot No.'} · ${e.partyName} · ${e.date}.` +
+        (e.investors.length
+          ? ` Its investors' shares (${e.investors.map((i) => i.investorName).join(', ')}) are removed too.`
+          : '') +
+        ' This cannot be undone.',
       confirmLabel: 'Delete',
       danger: true
     })
@@ -100,6 +119,9 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   const formParties = (parties.data ?? []).filter(
     (p) => p.isActive || (editing !== 'new' && editing !== null && editing.partyId === p.id)
   )
+  const formInvestors = (investors.data ?? []).filter(
+    (p) => p.isActive || (editing !== 'new' && editing !== null && editing.investors.some((i) => i.investorId === p.id))
+  )
   const formQualities = (qualities.data ?? []).filter(
     (q) => q.isActive || (editing !== 'new' && editing !== null && editing.qualityId === q.id)
   )
@@ -120,7 +142,11 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
         </label>
         <label className="field inline">
           <span>Lot No.</span>
-          <IntInput value={lot} onChange={setLot} placeholder="All" style={{ width: 90 }} />
+          <IntInput value={noLot ? '' : lot} onChange={setLot} placeholder="All" style={{ width: 90 }} disabled={noLot} />
+        </label>
+        <label className="field inline check" title="Entries saved without a Lot No.">
+          <span>No lot yet</span>
+          <input type="checkbox" checked={noLot} onChange={(e) => setNoLot(e.target.checked)} />
         </label>
         <label className="field inline grow">
           <span>Quality</span>
@@ -147,6 +173,7 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
           kind={kind}
           entry={editing === 'new' ? null : editing}
           parties={formParties}
+          investors={formInvestors}
           qualities={formQualities}
           onQualityAdded={addQuality}
           onClose={() => setEditing(null)}

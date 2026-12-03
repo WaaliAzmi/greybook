@@ -79,6 +79,9 @@ const handlers: Registry = {
   'entries.delete': { access: 'user', run: (i) => records.deleteEntry(getDb(), i.id) },
   'entries.lotInUse': { access: 'user', run: (i) => lotInUse(getDb(), i.kind, i.lotNo, i.excludeId) },
 
+  'investments.attach': { access: 'user', run: (i) => records.attachInvestments(getDb(), i) },
+  'investments.detach': { access: 'user', run: (i) => records.detachInvestment(getDb(), i) },
+
   'payments.list': { access: 'user', run: (i) => listPayments(getDb(), i) },
   'payments.create': { access: 'user', run: (i, ctx) => records.createPayment(getDb(), i, uid(ctx)) },
   'payments.update': { access: 'user', run: ({ id, ...p }) => records.updatePayment(getDb(), id, p) },
@@ -91,6 +94,7 @@ const handlers: Registry = {
   'reports.paymentsLedger': { access: 'user', run: (i) => reports.paymentsLedger(getDb(), i) },
   'reports.outstanding': { access: 'user', run: (i) => reports.outstanding(getDb(), i.asOf, i.qualityId) },
   'reports.lot': { access: 'user', run: (i) => reports.lotReport(getDb(), i.lotNo, i.qualityId) },
+  'reports.investor': { access: 'user', run: (i) => reports.investorReport(getDb(), i.investorId, i.from, i.to) },
 
   'export.xlsx': { access: 'user', run: (i, ctx) => exportXlsx(ctx.win, i.doc) },
   'export.pdf': { access: 'user', run: (i, ctx) => exportPdf(ctx.win, i.doc) },

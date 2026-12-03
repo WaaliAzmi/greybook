@@ -5,6 +5,7 @@
 import type Database from 'better-sqlite3'
 import { calculateTrade } from '@shared/calc'
 import type {
+  InvestorShareInput,
   Party,
   PartyInput,
   PartyType,
@@ -16,12 +17,20 @@ import type {
   TradeKind
 } from '@shared/types'
 import type { Quality } from '@shared/types'
-import { firstIssue, partySchema, paymentSchema, qualitySchema, tradeEntrySchema } from '@shared/validation'
+import {
+  attachInvestmentsSchema,
+  firstIssue,
+  partySchema,
+  paymentSchema,
+  qualitySchema,
+  tradeEntrySchema
+} from '@shared/validation'
 import { AppError, isSqliteError } from '../errors'
 import * as parties from '../db/repos/parties'
 import * as qualities from '../db/repos/qualities'
 import * as entries from '../db/repos/entries'
 import * as payments from '../db/repos/payments'
+import * as investments from '../db/repos/investments'
 
 const supplies = (t: PartyType): boolean => t === 'supplier' || t === 'both'
 const buys = (t: PartyType): boolean => t === 'customer' || t === 'both'
@@ -45,6 +54,14 @@ export function updateParty(db: Database.Database, id: number, input: PartyInput
   const clash = parties.findPartyByName(db, parsed.data.name)
   if (clash && clash.id !== id) throw new AppError(`A party named "${parsed.data.name}" already exists.`)
   const usage = parties.partyUsage(db, id)
+  const type = parsed.data.type
+  if (existing.type === 'investor' && type !== 'investor' && (usage.hasPayments || usage.hasInvestments)) {
+    throw new AppError('This investor has payments or purchases attached, so it must stay an Investor.')
+  }
+  if (existing.type !== 'investor' && type === 'investor' && usage.any) {
+    throw new AppError('Only a party with no purchases, sales or payments can become an Investor. Add the investor as a new party.')
+  }
+  if (type === 'investor') return parties.updateParty(db, id, parsed.data)
   if (usage.asSupplier && !supplies(parsed.data.type)) {
     throw new AppError('This party has purchases or payments paid, so it must stay a Supplier (or Both).')
   }
@@ -72,10 +89,32 @@ export function deleteParty(db: Database.Database, id: number): void {
 function checkParty(db: Database.Database, partyId: number, side: 'supplier' | 'customer', previousPartyId?: number): Party {
   const p = parties.getParty(db, partyId)
   if (!p) throw new AppError('Select a party from the list.')
+  if (p.type === 'investor') {
+    throw new AppError(`"${p.name}" is an investor. Purchases and sales need a supplier or customer; add investors to a purchase under Investors.`)
+  }
   const ok = side === 'supplier' ? supplies(p.type) : buys(p.type)
   if (!ok) throw new AppError(`"${p.name}" is not set up as a ${side}.`)
   if (!p.isActive && p.id !== previousPartyId) throw new AppError(`"${p.name}" is inactive.`)
   return p
+}
+
+/** Payments: suppliers / customers as before; investors either way (capital in, returns out). */
+function checkPaymentParty(db: Database.Database, partyId: number, direction: PaymentDirection, previousPartyId?: number): Party {
+  const p = parties.getParty(db, partyId)
+  if (!p) throw new AppError('Select a party from the list.')
+  if (p.type !== 'investor') return checkParty(db, partyId, sideForDirection(direction), previousPartyId)
+  if (!p.isActive && p.id !== previousPartyId) throw new AppError(`"${p.name}" is inactive.`)
+  return p
+}
+
+/** Each investor must exist, be an investor, and be active unless already on this purchase. */
+function checkInvestors(db: Database.Database, shares: InvestorShareInput[], previous: InvestorShareInput[] = []): void {
+  for (const s of shares) {
+    const p = parties.getParty(db, s.investorId)
+    if (!p) throw new AppError('Select each investor from the list.')
+    if (p.type !== 'investor') throw new AppError(`"${p.name}" is not set up as an investor.`)
+    if (!p.isActive && !previous.some((x) => x.investorId === p.id)) throw new AppError(`"${p.name}" is inactive.`)
+  }
 }
 
 const sideForKind = (k: TradeKind): 'supplier' | 'customer' => (k === 'purchase' ? 'supplier' : 'customer')
@@ -136,7 +175,14 @@ export function createEntry(db: Database.Database, input: TradeEntryInput, userI
   const e = parseEntry(input)
   checkParty(db, e.partyId, sideForKind(e.kind))
   checkQuality(db, e.qualityId)
-  return entries.insertEntry(db, e, calculateTrade(e), userId)
+  const shares = e.kind === 'purchase' ? (e.investors ?? []) : []
+  checkInvestors(db, shares)
+  return db.transaction(() => {
+    const saved = entries.insertEntry(db, e, calculateTrade(e), userId)
+    if (shares.length === 0) return saved
+    investments.setEntryInvestors(db, saved.id, shares)
+    return entries.getEntry(db, saved.id)!
+  })()
 }
 
 export function updateEntry(db: Database.Database, id: number, input: TradeEntryInput): TradeEntry {
@@ -146,12 +192,68 @@ export function updateEntry(db: Database.Database, id: number, input: TradeEntry
   if (existing.kind !== e.kind) throw new AppError('Cannot change a purchase into a sale or vice versa.')
   checkParty(db, e.partyId, sideForKind(e.kind), existing.partyId)
   checkQuality(db, e.qualityId, existing.qualityId)
-  return entries.updateEntry(db, id, e, calculateTrade(e))
+  // investors omitted = leave them as they are (they may have been attached from the Investors screen)
+  if (e.investors !== undefined) checkInvestors(db, e.investors, existing.investors)
+  return db.transaction(() => {
+    entries.updateEntry(db, id, e, calculateTrade(e))
+    if (e.investors !== undefined && e.kind === 'purchase') investments.setEntryInvestors(db, id, e.investors)
+    return entries.getEntry(db, id)!
+  })()
 }
 
+/** Deleting a purchase also removes its investors' shares. */
 export function deleteEntry(db: Database.Database, id: number): void {
   if (!entries.getEntry(db, id)) throw new AppError('Entry not found.')
   entries.deleteEntry(db, id)
+}
+
+/* ---------- Investors' shares in purchases ---------- */
+
+function getInvestor(db: Database.Database, investorId: number): Party {
+  const p = parties.getParty(db, investorId)
+  if (!p || p.type !== 'investor') throw new AppError('Select an investor from the list.')
+  return p
+}
+
+/**
+ * Attach purchases to an investor, or change the investor's share of purchases already attached.
+ * Each purchase's investors together may hold at most 100%.
+ */
+export function attachInvestments(
+  db: Database.Database,
+  input: { investorId: number; items: { entryId: number; shareBp: number }[] }
+): void {
+  const parsed = attachInvestmentsSchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  const { investorId, items } = parsed.data
+  const investor = getInvestor(db, investorId)
+  db.transaction(() => {
+    for (const item of items) {
+      const e = entries.getEntry(db, item.entryId)
+      if (!e) throw new AppError('Purchase not found.')
+      if (e.kind !== 'purchase') throw new AppError('Investors can only be attached to purchases.')
+      const already = e.investors.some((x) => x.investorId === investorId)
+      if (!investor.isActive && !already) throw new AppError(`"${investor.name}" is inactive.`)
+      const others = investments.otherShares(db, e.id, investorId)
+      if (others + item.shareBp > 10000) {
+        const left = (10000 - others) / 100
+        const lot = e.lotNo ? `Lot ${e.lotNo}` : `the purchase of ${e.date}`
+        throw new AppError(
+          left > 0
+            ? `Only ${left}% of ${lot} (${e.partyName}) is left for this investor.`
+            : `${lot} (${e.partyName}) is already fully funded by other investors.`
+        )
+      }
+      investments.upsertShare(db, e.id, investorId, item.shareBp)
+    }
+  })()
+}
+
+export function detachInvestment(db: Database.Database, input: { investorId: number; entryId: number }): void {
+  getInvestor(db, input.investorId)
+  if (!investments.removeShare(db, input.entryId, input.investorId)) {
+    throw new AppError('This purchase is not attached to the investor.')
+  }
 }
 
 /* ---------- Payments ---------- */
@@ -164,7 +266,7 @@ function parsePayment(input: PaymentInput): PaymentInput {
 
 export function createPayment(db: Database.Database, input: PaymentInput, userId: number | null): Payment {
   const p = parsePayment(input)
-  checkParty(db, p.partyId, sideForDirection(p.direction))
+  checkPaymentParty(db, p.partyId, p.direction)
   return payments.insertPayment(db, p, userId)
 }
 
@@ -173,7 +275,7 @@ export function updatePayment(db: Database.Database, id: number, input: PaymentI
   const existing = payments.getPayment(db, id)
   if (!existing) throw new AppError('Payment not found.')
   if (existing.direction !== p.direction) throw new AppError('Cannot change the payment direction.')
-  checkParty(db, p.partyId, sideForDirection(p.direction), existing.partyId)
+  checkPaymentParty(db, p.partyId, p.direction, existing.partyId)
   return payments.updatePayment(db, id, p)
 }
 

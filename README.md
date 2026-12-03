@@ -7,6 +7,7 @@ Built with Electron, React and TypeScript, with SQLite through better-sqlite3.
 ## Features
 
 - **Purchases and Sales.** Each has its own list screen and entry form. You enter Lot No., PO (sales only), Meters, L-Short, Rejection, Rate and GST. Totals calculate live as you type, and money is rounded to the paisa.
+  - **Lot No. is optional**, because it sometimes comes later. Add it with Edit when it arrives. Tick **No lot yet** on the Purchases or Sales list to find entries still waiting for one.
 - **Qualities.** These are saved cloth qualities such as `40x40 / 133x72, 48" CVC 1/1 Auto Jet`.
   - The app comes with a **starter list of 2,179 grey cloth qualities**, taken from [data/Grey_Cloth_Qualities.xlsx](data/Grey_Cloth_Qualities.xlsx). New installs have them from the start, and existing databases get them on the next launch. A quality you'd already saved under the same name (in any letter case) is kept as you typed it, not duplicated.
   - Qualities you don't trade can be hidden: edit them on the Qualities screen and untick **Active**.
@@ -24,8 +25,13 @@ Built with Electron, React and TypeScript, with SQLite through better-sqlite3.
   - Changing the rate in Settings affects only entries made afterwards. Each entry stores its own rate, so saved entries and balances never change, even when you edit them.
   - To use a different rate on one entry, tick **Override** next to GST % and type it. The next entry goes back to the Settings rate.
 - **Payments Received and Payments Paid.** Modes are Cash, Bank, Cheque and Online. Each payment has a reference or cheque number and can optionally be tagged with a lot.
-- **Parties.** Each party is a Supplier, a Customer, or Both. A party has a phone, address, NTN/GST number and an opening balance marked Dr or Cr.
-- **Reports.** Party Ledger, Sales Register, Purchase Register, Payments Ledger, Outstanding Summary and Lot Report.
+- **Parties.** Each party is a Supplier, a Customer, Both, or an Investor. A party has a phone, address, NTN/GST number and an opening balance marked Dr or Cr.
+- **Investors.** An investor puts money into purchases.
+  - **Shares in purchases.** A purchase can be funded by several investors, each with a **share %** of its total with GST. Together the shares come to at most 100%; the rest is the business's own money. Add investors on the purchase form, or attach purchases afterwards on the **Investors** screen, where you can also change a share or detach a purchase.
+  - **Money.** Capital received from an investor is entered under Payments Received (Cr: we owe them), and returns or profit paid to them under Payments Paid (Dr). The funded purchases don't change the balance.
+  - **Investor Statement** (under Reports) lists the purchases an investor funds and their account. Investors have their own section in the Outstanding Summary.
+  - An investor can't be the supplier or customer on an entry. Someone who also trades with you is entered as a separate party.
+- **Reports.** Party Ledger, Sales Register, Purchase Register, Payments Ledger, Outstanding Summary, Lot Report and Investor Statement.
   - Every report shows one line per transaction.
   - Every report can be printed and exported to Excel (.xlsx) and PDF.
   - Wide ledgers print in landscape.
@@ -48,7 +54,7 @@ Built with Electron, React and TypeScript, with SQLite through better-sqlite3.
 | Party dropdown | type, then `↑`/`↓` and `Enter` or `Tab` | Choose a party |
 | Confirm dialogs | — | **Cancel** has focus, so pressing Enter by accident never deletes anything |
 
-When you save a **new** purchase or sale, the form stays open for the next entry. Date, party and GST settings are kept, and the cursor goes back to Lot No.
+When you save a **new** purchase or sale, the form stays open for the next entry. Date, party, quality and GST settings are kept, and the cursor goes back to Lot No.
 
 ## How the numbers work
 
@@ -123,6 +129,7 @@ The tests are in `tests/`:
 - `reports.test.ts`: the real schema in an in-memory SQLite database. It covers the party ledger (including the opening balance carried forward from before the From date), the outstanding summary, the lot report, and business-rule checks such as party type and L-Short + Rejection being less than Meters.
 - `qualities.test.ts`: saving qualities (names kept exactly, duplicates refused), renaming, delete protection, inactive qualities, filtering by quality, and upgrading an existing database.
 - `gst.test.ts`: which GST rate an entry uses (Settings rate, the rate saved on the entry, or an override).
+- `investors.test.ts`: upgrading an existing database to schema 4, entries without a Lot No., investor rules (no trading, payments both ways, type changes), shares in purchases (the 100% limit, attach / change / detach, deleting a purchase) and the investor statement.
 
 To type-check everything:
 
@@ -199,11 +206,13 @@ The schema is in [src/main/db/migrations/](src/main/db/migrations/):
 - `002_qualities.sql` adds the `qualities` table and `trade_entries.quality_id`. The column is nullable for entries saved before qualities existed; the app requires it on every save.
 - `003_seed_qualities.sql` adds the starter qualities. It is **generated** from `data/Grey_Cloth_Qualities.xlsx` (column A of the "Qualities" sheet) by `npm run seed:qualities`; don't edit it by hand.
 
-**Changing the starter list:** a migration runs only once per database, so after a release has shipped `003`, don't edit it. Add a new migration instead (for example `004_more_qualities.sql` with `INSERT OR IGNORE INTO qualities (name) VALUES (...)`). Before that release, you can edit the spreadsheet and run `npm run seed:qualities` again.
+- `004_investors.sql` adds the Investor party type and the `purchase_investors` table (each investor's share of a purchase, in basis points), and makes `trade_entries.lot_no` optional. SQLite can't relax a constraint in place, so it rebuilds `parties` and `trade_entries`, keeping every row and id. The migration runner turns foreign keys off for each migration and runs `PRAGMA foreign_key_check` before committing.
+
+**Changing the starter list:** a migration runs only once per database, so after a release has shipped `003`, don't edit it. Add a new migration instead (for example `005_more_qualities.sql` with `INSERT OR IGNORE INTO qualities (name) VALUES (...)`). Before that release, you can edit the spreadsheet and run `npm run seed:qualities` again.
 
 CHECK constraints make sure stored totals always match their inputs. Parties that have transactions can't be deleted (`ON DELETE RESTRICT`). Mark them inactive instead.
 
-To change the schema, add the next numbered file (`003_*.sql`) to `src/main/db/migrations/` and append it to `MIGRATIONS` in [src/main/db/migrate.ts](src/main/db/migrate.ts). Migrations run automatically at startup.
+To change the schema, add the next numbered file (`005_*.sql`) to `src/main/db/migrations/` and append it to `MIGRATIONS` in [src/main/db/migrate.ts](src/main/db/migrate.ts). Migrations run automatically at startup.
 
 ## License
 

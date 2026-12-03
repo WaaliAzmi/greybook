@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { calculateTrade } from '@shared/calc'
+import { calculateTrade, shareOf } from '@shared/calc'
 import { today } from '@shared/dates'
 import { baseGstRate, effectiveGstRate } from '@shared/gst'
 import {
@@ -11,7 +11,7 @@ import {
   parsePercent,
   toEditText
 } from '@shared/money'
-import type { Party, Quality, TradeEntry, TradeEntryInput, TradeKind } from '@shared/types'
+import { FULL_SHARE_BP, type Party, type Quality, type TradeEntry, type TradeEntryInput, type TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { isIsoDate } from '@shared/dates'
 import { call, errorText } from '../../api'
@@ -20,6 +20,12 @@ import { Calc, Field, Form } from '../../components/Form'
 import { DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
+
+interface InvestorRowState {
+  investorId: number | null
+  /** share % text */
+  share: string
+}
 
 interface FormState {
   date: string
@@ -37,13 +43,14 @@ interface FormState {
   /** override rate text; only used when gstOverride is on */
   gstPct: string
   remarks: string
+  investors: InvestorRowState[]
 }
 
 type Errors = Partial<Record<keyof FormState, string>>
 
 const fromEntry = (e: TradeEntry): FormState => ({
   date: e.date,
-  lotNo: String(e.lotNo),
+  lotNo: e.lotNo === null ? '' : String(e.lotNo),
   po: e.po ?? '',
   partyId: e.partyId,
   qualityId: e.qualityId,
@@ -54,7 +61,8 @@ const fromEntry = (e: TradeEntry): FormState => ({
   gstApplicable: e.gstApplicable,
   gstOverride: false,
   gstPct: '',
-  remarks: e.remarks ?? ''
+  remarks: e.remarks ?? '',
+  investors: e.investors.map((i) => ({ investorId: i.investorId, share: toEditText(i.shareBp) }))
 })
 
 const blank = (keep?: Partial<FormState>): FormState => ({
@@ -71,6 +79,7 @@ const blank = (keep?: Partial<FormState>): FormState => ({
   gstOverride: false,
   gstPct: '',
   remarks: '',
+  investors: [],
   ...keep
 })
 
@@ -81,6 +90,8 @@ export function TradeEntryForm(props: {
   kind: TradeKind
   entry: TradeEntry | null
   parties: Party[]
+  /** purchases: investors that can be added (active ones, plus any already on this entry) */
+  investors: Party[]
   qualities: Quality[]
   onQualityAdded: (q: Quality) => void
   onClose: () => void
@@ -107,6 +118,19 @@ export function TradeEntryForm(props: {
     if (on) setTimeout(() => gstRef.current?.select(), 0)
   }
 
+  const setInvestor = (i: number, patch: Partial<InvestorRowState>): void =>
+    setF((s) => ({ ...s, investors: s.investors.map((r, j) => (j === i ? { ...r, ...patch } : r)) }))
+  const sharesBp = f.investors.map((r) => parsePercent(r.share) ?? 0)
+  const fundedBp = sharesBp.reduce((n, x) => n + x, 0)
+  const addInvestor = (): void =>
+    setF((s) => ({
+      ...s,
+      investors: [
+        ...s.investors,
+        { investorId: null, share: toEditText(Math.max(0, FULL_SHARE_BP - fundedBp)) }
+      ]
+    }))
+
   const calc = useMemo(() => {
     const metersCm = parseMeters(f.meters)
     const lShortCm = optDec(f.lShort)
@@ -127,9 +151,9 @@ export function TradeEntryForm(props: {
   const validate = (): TradeEntryInput | null => {
     const e: Errors = {}
     if (!isIsoDate(f.date)) e.date = 'Required'
-    const lotNo = Number(f.lotNo)
-    if (!f.lotNo) e.lotNo = 'Required'
-    else if (!Number.isInteger(lotNo) || lotNo <= 0) e.lotNo = 'Positive whole number'
+    // Lot No. is optional (it sometimes comes later)
+    const lotNo = f.lotNo.trim() ? Number(f.lotNo) : null
+    if (lotNo !== null && (!Number.isInteger(lotNo) || lotNo <= 0)) e.lotNo = 'Positive whole number'
     if (!f.partyId) e.partyId = `Select a ${isSale ? 'customer' : 'supplier'}`
     if (!f.qualityId) e.qualityId = 'Select a quality, or type a new one and save it'
     const metersCm = parseMeters(f.meters)
@@ -144,6 +168,14 @@ export function TradeEntryForm(props: {
     const ratePaisa = parseMoney(f.rate)
     if (ratePaisa === null || ratePaisa <= 0) e.rate = 'Required'
     if (f.gstApplicable && gstRateBp === null) e.gstPct = 'Enter a rate from 0 to 100'
+    if (!isSale) {
+      const ids = f.investors.map((r) => r.investorId)
+      if (ids.some((x) => x === null)) e.investors = 'Select an investor on each row, or remove the row'
+      else if (new Set(ids).size !== ids.length) e.investors = 'Each investor can be added only once'
+      else if (f.investors.some((r) => !(parsePercent(r.share)! > 0) || parsePercent(r.share)! > FULL_SHARE_BP)) {
+        e.investors = 'Enter each share as a % from 0.01 to 100'
+      } else if (fundedBp > FULL_SHARE_BP) e.investors = "Investors' shares add up to more than 100%"
+    }
     setErrors(e)
     if (Object.keys(e).length) return null
     return {
@@ -159,7 +191,10 @@ export function TradeEntryForm(props: {
       ratePaisa: ratePaisa!,
       gstApplicable: f.gstApplicable,
       gstRateBp: f.gstApplicable ? gstRateBp! : 0,
-      remarks: f.remarks.trim() || null
+      remarks: f.remarks.trim() || null,
+      investors: isSale
+        ? undefined
+        : f.investors.map((r) => ({ investorId: r.investorId!, shareBp: parsePercent(r.share)! }))
     }
   }
 
@@ -170,7 +205,7 @@ export function TradeEntryForm(props: {
     setBusy(true)
     setFormError(null)
     try {
-      if (props.kind === 'purchase') {
+      if (props.kind === 'purchase' && input.lotNo !== null) {
         const dup = await call('entries.lotInUse', {
           kind: 'purchase',
           lotNo: input.lotNo,
@@ -187,14 +222,15 @@ export function TradeEntryForm(props: {
           return
         }
       }
+      const lotText = input.lotNo !== null ? `Lot ${input.lotNo}` : 'no Lot No. yet'
       if (props.entry) {
         await call('entries.update', { ...input, id: props.entry.id })
-        toast(`${noun} updated (Lot ${input.lotNo})`)
+        toast(`${noun} updated (${lotText})`)
         props.onSaved()
         props.onClose()
       } else {
         await call('entries.create', input)
-        toast(`${noun} saved (Lot ${input.lotNo})`)
+        toast(`${noun} saved (${lotText})`)
         props.onSaved()
         // ready for the next entry: keep date, party, quality and whether GST applies.
         // An override is for one entry only, so the next entry starts at the Settings rate again.
@@ -218,7 +254,7 @@ export function TradeEntryForm(props: {
           <Field label="Date" error={errors.date}>
             <input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} autoFocus={!props.entry} />
           </Field>
-          <Field label="Lot No." error={errors.lotNo}>
+          <Field label="Lot No. (optional)" error={errors.lotNo}>
             <IntInput ref={lotRef} value={f.lotNo} onChange={(v) => set('lotNo', v)} autoFocus={!!props.entry} />
           </Field>
           <Field label={isSale ? 'Customer' : 'Supplier'} error={errors.partyId} className="span-2">
@@ -299,6 +335,46 @@ export function TradeEntryForm(props: {
             <input value={f.remarks} onChange={(e) => set('remarks', e.target.value)} maxLength={300} />
           </Field>
         </div>
+
+        {!isSale && (
+          <div className="investors-box">
+            <div className="investors-head">
+              <strong>Investors</strong>
+              <span className="muted small">
+                {f.investors.length === 0
+                  ? 'None: bought with own money'
+                  : `${formatPercent(fundedBp)}% from investors · ${formatPercent(Math.max(0, FULL_SHARE_BP - fundedBp))}% own money`}
+              </span>
+              <button type="button" className="small" onClick={addInvestor} disabled={fundedBp >= FULL_SHARE_BP}>
+                + Add investor
+              </button>
+            </div>
+            {f.investors.map((r, i) => (
+              <div className="investor-row" key={i}>
+                <PartyCombobox
+                  parties={props.investors.filter(
+                    (p) => p.id === r.investorId || !f.investors.some((x) => x.investorId === p.id)
+                  )}
+                  value={r.investorId}
+                  onChange={(id) => setInvestor(i, { investorId: id })}
+                  placeholder="Investor"
+                  autoFocus={r.investorId === null}
+                />
+                <DecimalInput aria-label="Share %" value={r.share} onChange={(v) => setInvestor(i, { share: v })} placeholder="Share %" />
+                <span className="amount">{calc && calc.hasRate ? `Rs ${formatAmount(shareOf(calc.amountIncGstPaisa, sharesBp[i] ?? 0))}` : '—'}</span>
+                <button
+                  type="button"
+                  className="small danger-text"
+                  title="Remove this investor"
+                  onClick={() => setF((s) => ({ ...s, investors: s.investors.filter((_, j) => j !== i) }))}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            {errors.investors && <small className="field-error">{errors.investors}</small>}
+          </div>
+        )}
 
         <div className="totals-strip">
           <Calc label="Total (Without GST)" value={money(calc?.amountExGstPaisa)} />

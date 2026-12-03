@@ -2,9 +2,10 @@ import type Database from 'better-sqlite3'
 import m001 from './migrations/001_init.sql?raw'
 import m002 from './migrations/002_qualities.sql?raw'
 import m003 from './migrations/003_seed_qualities.sql?raw'
+import m004 from './migrations/004_investors.sql?raw'
 
 /** Ordered list; index + 1 is the schema version (PRAGMA user_version). */
-export const MIGRATIONS: string[] = [m001, m002, m003]
+export const MIGRATIONS: string[] = [m001, m002, m003, m004]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 export function migrate(db: Database.Database): void {
@@ -14,12 +15,26 @@ export function migrate(db: Database.Database): void {
       `This database was created by a newer version of GreyBook (schema ${current}, app supports ${SCHEMA_VERSION}).`
     )
   }
-  for (let v = current; v < SCHEMA_VERSION; v++) {
-    const sql = MIGRATIONS[v] as string
-    db.transaction(() => {
-      db.exec(sql)
-      db.pragma(`user_version = ${v + 1}`)
-    })()
+  if (current === SCHEMA_VERSION) return
+  // Some migrations rebuild tables (SQLite can't change a column's constraints in place), which
+  // needs foreign keys off. They can only be switched outside a transaction, so: off, run each
+  // migration in its own transaction, check every reference still points somewhere, then back on.
+  const fkWasOn = db.pragma('foreign_keys', { simple: true }) === 1
+  db.pragma('foreign_keys = OFF')
+  try {
+    for (let v = current; v < SCHEMA_VERSION; v++) {
+      const sql = MIGRATIONS[v] as string
+      db.transaction(() => {
+        db.exec(sql)
+        const broken = db.pragma('foreign_key_check') as unknown[]
+        if (broken.length > 0) {
+          throw new Error(`Database upgrade to schema ${v + 1} failed: ${broken.length} broken reference(s).`)
+        }
+        db.pragma(`user_version = ${v + 1}`)
+      })()
+    }
+  } finally {
+    if (fkWasOn) db.pragma('foreign_keys = ON')
   }
 }
 

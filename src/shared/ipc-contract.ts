@@ -3,6 +3,7 @@ import type {
   AuthStatus,
   BackupResult,
   EntryFilter,
+  InvestorReport,
   LotReport,
   OutstandingReport,
   Party,
@@ -41,7 +42,11 @@ export interface ApiMethods {
   'users.resetPassword': (input: { id: number; newPassword: string }) => void
   'users.remove': (input: { id: number }) => void
 
-  'parties.list': (input: { usage?: 'supplier' | 'customer'; includeInactive?: boolean }) => Party[]
+  'parties.list': (input: {
+    usage?: 'supplier' | 'customer' | 'investor'
+    includeInvestors?: boolean
+    includeInactive?: boolean
+  }) => Party[]
   'parties.create': (input: PartyInput) => Party
   'parties.update': (input: PartyInput & { id: number }) => Party
   'parties.delete': (input: { id: number }) => void
@@ -57,6 +62,10 @@ export interface ApiMethods {
   'entries.delete': (input: { id: number }) => void
   'entries.lotInUse': (input: { kind: TradeKind; lotNo: number; excludeId?: number }) => boolean
 
+  /** attach purchases to an investor, or change the investor's share of them */
+  'investments.attach': (input: { investorId: number; items: { entryId: number; shareBp: number }[] }) => void
+  'investments.detach': (input: { investorId: number; entryId: number }) => void
+
   'payments.list': (input: PaymentFilter) => Payment[]
   'payments.create': (input: PaymentInput) => Payment
   'payments.update': (input: PaymentInput & { id: number }) => Payment
@@ -66,6 +75,7 @@ export interface ApiMethods {
   'reports.paymentsLedger': (input: PaymentFilter & { from: string; to: string }) => PaymentsLedgerReport
   'reports.outstanding': (input: { asOf: string; qualityId?: number }) => OutstandingReport
   'reports.lot': (input: { lotNo: number; qualityId?: number }) => LotReport
+  'reports.investor': (input: { investorId: number; from?: string; to: string }) => InvestorReport
 
   'export.xlsx': (input: { doc: ReportDoc }) => string | null
   'export.pdf': (input: { doc: ReportDoc }) => string | null

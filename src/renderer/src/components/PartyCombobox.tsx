@@ -19,7 +19,9 @@ export const PartyCombobox = forwardRef<
       ref={ref}
       items={parties}
       {...rest}
-      tag={(p) => (p.type === 'both' ? <span className="muted small"> (both)</span> : null)}
+      tag={(p) =>
+        p.type === 'both' || p.type === 'investor' ? <span className="muted small"> ({p.type})</span> : null
+      }
       noMatchText={(t) => `No party matches "${t}". Add it under Parties.`}
     />
   )

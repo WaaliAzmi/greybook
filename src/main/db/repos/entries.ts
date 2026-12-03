@@ -1,12 +1,13 @@
 import type Database from 'better-sqlite3'
 import type { TradeCalcResult } from '@shared/calc'
 import type { EntryFilter, TradeEntry, TradeEntryInput, TradeKind } from '@shared/types'
+import { investorsForEntries } from './investments'
 
 interface EntryRow {
   id: number
   kind: TradeKind
   date: string
-  lot_no: number
+  lot_no: number | null
   po: string | null
   party_id: number
   party_name: string
@@ -27,6 +28,7 @@ interface EntryRow {
   updated_at: string
 }
 
+/** Row → entry, without investors (see withInvestors). */
 export const mapEntry = (r: EntryRow): TradeEntry => ({
   id: r.id,
   kind: r.kind,
@@ -49,8 +51,16 @@ export const mapEntry = (r: EntryRow): TradeEntry => ({
   amountIncGstPaisa: r.amount_inc_gst_paisa,
   remarks: r.remarks,
   createdAt: r.created_at,
-  updatedAt: r.updated_at
+  updatedAt: r.updated_at,
+  investors: []
 })
+
+/** Fill in each purchase's investors (one query for the whole list). */
+export function withInvestors(db: Database.Database, list: TradeEntry[]): TradeEntry[] {
+  const purchases = list.filter((e) => e.kind === 'purchase')
+  const map = investorsForEntries(db, purchases)
+  return list.map((e) => (map.has(e.id) ? { ...e, investors: map.get(e.id)! } : e))
+}
 
 const SELECT = `SELECT e.*, p.name AS party_name, q.name AS quality_name
   FROM trade_entries e
@@ -63,16 +73,24 @@ export function listEntries(db: Database.Database, f: EntryFilter): TradeEntry[]
   if (f.to) where.push('e.date <= @to')
   if (f.partyId) where.push('e.party_id = @partyId')
   if (f.lotNo) where.push('e.lot_no = @lotNo')
+  if (f.noLot) where.push('e.lot_no IS NULL')
   if (f.qualityId) where.push('e.quality_id = @qualityId')
+  if (f.investorId) {
+    where.push('EXISTS (SELECT 1 FROM purchase_investors x WHERE x.entry_id = e.id AND x.investor_id = @investorId)')
+  }
+  if (f.unfunded) {
+    where.push('COALESCE((SELECT SUM(x.share_bp) FROM purchase_investors x WHERE x.entry_id = e.id), 0) < 10000')
+  }
   const rows = db.prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY e.date, e.id`).all({
     kind: f.kind,
     from: f.from ?? null,
     to: f.to ?? null,
     partyId: f.partyId ?? null,
     lotNo: f.lotNo ?? null,
-    qualityId: f.qualityId ?? null
+    qualityId: f.qualityId ?? null,
+    investorId: f.investorId ?? null
   })
-  return (rows as EntryRow[]).map(mapEntry)
+  return withInvestors(db, (rows as EntryRow[]).map(mapEntry))
 }
 
 /** All purchases and sales of one party in a date range (for the party ledger). */
@@ -94,12 +112,12 @@ export function listEntriesByLot(db: Database.Database, lotNo: number, qualityId
   const rows = qualityId
     ? db.prepare(`${SELECT} WHERE e.lot_no = ? AND e.quality_id = ? ORDER BY e.date, e.id`).all(lotNo, qualityId)
     : db.prepare(`${SELECT} WHERE e.lot_no = ? ORDER BY e.date, e.id`).all(lotNo)
-  return (rows as EntryRow[]).map(mapEntry)
+  return withInvestors(db, (rows as EntryRow[]).map(mapEntry))
 }
 
 export function getEntry(db: Database.Database, id: number): TradeEntry | null {
   const r = db.prepare(`${SELECT} WHERE e.id = ?`).get(id) as EntryRow | undefined
-  return r ? mapEntry(r) : null
+  return r ? withInvestors(db, [mapEntry(r)])[0]! : null
 }
 
 const params = (e: TradeEntryInput, c: TradeCalcResult) => ({

@@ -299,3 +299,17 @@ table.grid.report th, table.grid.report td { padding: 4px 6px; }
 .brand-logo { display: block; width: 170px; height: auto; margin: -2px 0 2px -4px; user-select: none; }
 .auth-logo { display: block; width: calc(100% + 56px); margin: -28px -28px 6px; border-radius: 10px 10px 0 0; user-select: none; }
 .auth-card h1 + p, .auth-logo + p { margin-top: 0; }
+
+/* investors' shares on a purchase */
+.investors-box { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.investors-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.investors-head strong { font-size: 13px; }
+.investors-head .muted { flex: 1 1 auto; }
+.investor-row { display: grid; grid-template-columns: minmax(0, 3fr) 110px minmax(0, 1.3fr) auto; gap: 8px; align-items: center; margin-top: 6px; }
+.investor-row .amount { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.investors-box .field-error { display: block; margin-top: 6px; }
+
+/* attach purchases to an investor */
+.pick-table td.check, .pick-table th.check { width: 28px; text-align: center; }
+.pick-table td.share input { width: 80px; text-align: right; }
+.summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }

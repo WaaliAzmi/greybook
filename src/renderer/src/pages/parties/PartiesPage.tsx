@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { parseMoney, toEditText } from '@shared/money'
-import type { Party, PartyInput, PartyType, Side } from '@shared/types'
+import { PARTY_TYPE_LABEL, type Party, type PartyInput, type PartyType, type Side } from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
@@ -9,11 +10,9 @@ import { DecimalInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { useAltKey } from '../../hooks/useHotkey'
 
-const TYPE_LABEL: Record<PartyType, string> = { supplier: 'Supplier', customer: 'Customer', both: 'Both' }
-
 const columns: DataColumn<Party>[] = [
   { header: 'Name', type: 'text', value: (p) => p.name },
-  { header: 'Type', type: 'text', value: (p) => TYPE_LABEL[p.type] },
+  { header: 'Type', type: 'text', value: (p) => PARTY_TYPE_LABEL[p.type] },
   { header: 'Phone', type: 'text', value: (p) => p.phone },
   { header: 'Address', type: 'text', value: (p) => p.address },
   { header: 'NTN / GST No.', type: 'text', value: (p) => p.ntnGst },
@@ -81,6 +80,7 @@ export function PartiesPage(): ReactNode {
             <option value="supplier">Suppliers</option>
             <option value="customer">Customers</option>
             <option value="both">Both</option>
+            <option value="investor">Investors</option>
           </select>
         </label>
         <label className="field inline check">
@@ -105,6 +105,7 @@ export function PartiesPage(): ReactNode {
 
 function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: () => void }): ReactNode {
   const { toast } = useApp()
+  const navigate = useNavigate()
   const p = props.party
   const [name, setName] = useState(p?.name ?? '')
   const [type, setType] = useState<PartyType>(p?.type ?? 'customer')
@@ -112,7 +113,9 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
   const [address, setAddress] = useState(p?.address ?? '')
   const [ntnGst, setNtnGst] = useState(p?.ntnGst ?? '')
   const [opening, setOpening] = useState(p ? toEditText(p.openingBalancePaisa) : '0')
-  const [side, setSide] = useState<Side>(p?.openingSide ?? (type === 'supplier' ? 'Cr' : 'Dr'))
+  // suppliers and investors usually start with us owing them (Cr); customers owing us (Dr)
+  const defaultSide = (t: PartyType): Side => (t === 'supplier' || t === 'investor' ? 'Cr' : 'Dr')
+  const [side, setSide] = useState<Side>(p?.openingSide ?? defaultSide(type))
   const [isActive, setIsActive] = useState(p?.isActive ?? true)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -164,12 +167,13 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
               onChange={(e) => {
                 const t = e.target.value as PartyType
                 setType(t)
-                if (!p && (opening === '0' || opening === '')) setSide(t === 'supplier' ? 'Cr' : 'Dr')
+                if (!p && (opening === '0' || opening === '')) setSide(defaultSide(t))
               }}
             >
               <option value="customer">Customer</option>
               <option value="supplier">Supplier</option>
               <option value="both">Both (buys and sells)</option>
+              <option value="investor">Investor (puts money into purchases)</option>
             </select>
           </Field>
           <Field label="Phone">
@@ -195,9 +199,21 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
             </select>
           </Field>
         </div>
+        {type === 'investor' && (
+          <p className="muted small">
+            Money received from an investor (Payments Received) is capital we owe them; money paid to them (Payments
+            Paid) is a return or profit share. Attach the purchases they fund on the purchase itself or under Investors.
+          </p>
+        )}
         {formError && <div className="form-error">{formError}</div>}
         <div className="actions">
-          <span className="muted small">Enter = Save · Esc = Close</span>
+          {p?.type === 'investor' ? (
+            <button type="button" onClick={() => navigate(`/investors?id=${p.id}`)}>
+              Open investments
+            </button>
+          ) : (
+            <span className="muted small">Enter = Save · Esc = Close</span>
+          )}
           <button type="button" onClick={props.onClose}>
             Close
           </button>

@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { buildLedger, paymentDebitCredit, signedOpening, tradeDebitCredit, type LedgerTxn } from '@shared/ledger'
 import { PAYMENT_MODES, PAYMENT_MODE_LABEL } from '@shared/types'
 import type {
+  InvestorReport,
   LotReport,
   OutstandingReport,
   OutstandingRow,
@@ -17,6 +18,7 @@ import { getParty } from '../db/repos/parties'
 import { getQuality } from '../db/repos/qualities'
 import { listEntriesByLot, listEntriesForParty } from '../db/repos/entries'
 import { listPayments, listPaymentsByLot, mapPayment } from '../db/repos/payments'
+import { investmentsOf } from '../db/repos/investments'
 
 function checkRange(from: string, to: string): void {
   if (!isIsoDate(from) || !isIsoDate(to)) throw new AppError('Select a valid date range.')
@@ -258,5 +260,47 @@ export function lotReport(db: Database.Database, lotNo: number, qualityId?: numb
     purchases: all.filter((e) => e.kind === 'purchase'),
     sales: all.filter((e) => e.kind === 'sale'),
     payments: listPaymentsByLot(db, lotNo)
+  }
+}
+
+/**
+ * Investor statement: the purchases the investor has a share in (dated in the period), and their
+ * account: opening balance (plus payments before `from`), capital received, returns paid, closing.
+ * `from` omitted = from the beginning.
+ */
+export function investorReport(
+  db: Database.Database,
+  investorId: number,
+  from: string | undefined,
+  to: string
+): InvestorReport {
+  if (from) checkRange(from, to)
+  else if (!isIsoDate(to)) throw new AppError('Select a valid date.')
+  const investor = getParty(db, investorId)
+  if (!investor || investor.type !== 'investor') throw new AppError('Select an investor from the list.')
+  const start = from ?? null
+
+  const purchases = investmentsOf(db, investorId, start, to)
+  const prior = db
+    .prepare(
+      `SELECT COALESCE(SUM(CASE direction WHEN 'paid' THEN amount_paisa ELSE -amount_paisa END), 0) AS movement
+       FROM payments WHERE party_id = @id AND @from IS NOT NULL AND date < @from`
+    )
+    .get({ id: investorId, from: start }) as { movement: number }
+  const openingPaisa = signedOpening(investor.openingBalancePaisa, investor.openingSide) + prior.movement
+  const payments = listPayments(db, { partyId: investorId, from: from, to })
+  const receivedPaisa = payments.filter((p) => p.direction === 'received').reduce((n, p) => n + p.amountPaisa, 0)
+  const paidPaisa = payments.filter((p) => p.direction === 'paid').reduce((n, p) => n + p.amountPaisa, 0)
+  return {
+    investor,
+    from: start,
+    to,
+    purchases,
+    investedPaisa: purchases.reduce((n, r) => n + r.amountPaisa, 0),
+    payments,
+    openingPaisa,
+    receivedPaisa,
+    paidPaisa,
+    closingPaisa: openingPaisa + paidPaisa - receivedPaisa
   }
 }
