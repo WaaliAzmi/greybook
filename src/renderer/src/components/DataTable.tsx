@@ -18,6 +18,12 @@ export function DataTable<T extends { id: number }>(props: {
   onOpen?: (row: T) => void
   onDelete?: (row: T) => void
   emptyText?: string
+  /** the first batch is loading: show skeleton rows instead of "No records" */
+  loading?: boolean
+  /** a newer batch is loading while these rows still show: thin progress bar */
+  busy?: boolean
+  /** how many skeleton rows (default 10) */
+  skeletonRows?: number
 }): ReactNode {
   const [focused, setFocused] = useState<number | null>(null)
 
@@ -36,7 +42,7 @@ export function DataTable<T extends { id: number }>(props: {
   }
 
   return (
-    <div className="table-wrap">
+    <div className={`table-wrap ${props.busy ? 'busy' : ''}`} aria-busy={props.busy || props.loading}>
       <table className="grid">
         <thead>
           <tr>
@@ -49,7 +55,18 @@ export function DataTable<T extends { id: number }>(props: {
           </tr>
         </thead>
         <tbody>
-          {props.rows.length === 0 && (
+          {props.rows.length === 0 && props.loading &&
+            Array.from({ length: props.skeletonRows ?? 10 }, (_, r) => (
+              <tr key={`skel${r}`} aria-hidden>
+                {props.columns.map((c, i) => (
+                  <td key={i} className={isNumericType(c.type) ? 'num' : ''}>
+                    <span className="skel skel-cell" style={{ width: `${45 + (((r + 1) * (i + 3) * 17) % 50)}%` }} />
+                  </td>
+                ))}
+                {(props.onOpen || props.onDelete) && <td />}
+              </tr>
+            ))}
+          {props.rows.length === 0 && !props.loading && (
             <tr>
               <td className="empty" colSpan={props.columns.length + 1}>
                 {props.emptyText ?? 'No records'}

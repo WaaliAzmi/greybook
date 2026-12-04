@@ -43,7 +43,7 @@ export function LockScreen(props: {
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
         </label>
         {error && <div className="form-error">{error}</div>}
-        <button className="primary wide" disabled={busy}>
+        <button className={`primary wide ${busy ? 'busy' : ''}`} disabled={busy}>
           Unlock
         </button>
         <button type="button" className="link wide" onClick={props.onLogout}>

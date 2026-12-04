@@ -42,7 +42,7 @@ export function SetupAdmin({ onDone }: { onDone: () => void }): ReactNode {
           <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </label>
         {error && <div className="form-error">{error}</div>}
-        <button className="primary wide" disabled={busy}>
+        <button className={`primary wide ${busy ? 'busy' : ''}`} disabled={busy}>
           Create admin account
         </button>
       </form>

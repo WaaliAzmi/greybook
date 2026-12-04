@@ -143,7 +143,20 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 .brand { padding: 16px 16px 10px; border-bottom: 1px solid #2d3748; }
 .brand-name { font-size: 18px; font-weight: 700; color: #fff; }
 .brand-biz { font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sidebar nav { flex: 1; overflow-y: auto; padding: 6px 0; }
+/* the menu scrolls only when the window is too short for it; shadows show there is more */
+.sidebar nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0;
+  scrollbar-color: #3b4a61 transparent;
+  background:
+    linear-gradient(var(--side-bg) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--side-bg) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.5), transparent) top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.5), transparent) bottom / 100% 10px no-repeat scroll;
+  background-color: var(--side-bg);
+}
 .nav-group { padding: 6px 0; }
 .nav-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #8391a7; padding: 4px 16px; }
 .sidebar nav a { display: block; padding: 6px 16px; color: var(--side-text); text-decoration: none; border-left: 3px solid transparent; }
@@ -155,10 +168,13 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 .foot-actions { display: flex; gap: 6px; }
 .foot-actions button { flex: 1; background: transparent; color: var(--side-text); border-color: #475569; }
 .foot-actions button:hover { background: #334155 !important; color: #fff; }
-.content { flex: 1; min-width: 0; overflow: auto; }
+/* the page area: list screens fill it exactly (only their table scrolls); other screens scroll as one */
+.content { flex: 1; min-width: 0; overflow: auto; display: flex; flex-direction: column; }
 
 /* ---------- pages ---------- */
 .page { padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.page.fill { flex: 1 1 auto; min-height: 0; padding-bottom: 12px; }
+.page.fill > .table-wrap { flex: 1 1 auto; min-height: 140px; }
 .page.narrow { max-width: 900px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .filters {
@@ -179,7 +195,7 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 .card .actions { margin-top: 12px; }
 
 /* ---------- tables: one line per row ---------- */
-.table-wrap { overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); max-height: calc(100vh - 210px); }
+.table-wrap { position: relative; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
 table.grid { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
 table.grid th, table.grid td { white-space: nowrap; padding: 5px 9px; border-bottom: 1px solid #eceef1; text-align: left; }
 table.grid th { position: sticky; top: 0; z-index: 1; background: #eef0f3; font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--border-strong); }
@@ -318,3 +334,76 @@ table.grid.report th, table.grid.report td { padding: 4px 6px; }
 input.date-input { width: 11ch; min-width: 110px; font-variant-numeric: tabular-nums; }
 .grid-form input.date-input { width: 100%; }
 input.date-input.invalid { border-color: var(--danger); background: var(--danger-soft); }
+
+/* ---------- scrollbars: slim and the same everywhere ---------- */
+html, body, .content, .table-wrap, .modal, .combo-list { scrollbar-width: thin; scrollbar-color: #c1c8d3 transparent; }
+
+/* ---------- lists in batches ---------- */
+.list-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.filters-toggle.has-active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.link-button { background: none; border: none; color: var(--accent); padding: 0; text-decoration: underline; cursor: pointer; }
+.filters-panel { flex-basis: 100%; }
+.filters-actions { margin-left: auto; display: flex; gap: 8px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; }
+.pager-count { color: var(--muted); min-width: 170px; font-variant-numeric: tabular-nums; }
+.pager-pages { display: flex; gap: 4px; align-items: center; }
+.pager-pages button { min-width: 30px; }
+.pager-pages button.current { background: var(--accent); color: #fff; border-color: var(--accent); }
+.pager-gap { padding: 0 4px; color: var(--muted); }
+.pager-options { margin-left: auto; display: flex; gap: 14px; }
+.pager select { width: auto; }
+
+/* a newer batch is loading: thin moving bar on top, current rows dimmed */
+.table-wrap.busy::before {
+  content: '';
+  position: sticky;
+  top: 0;
+  display: block;
+  height: 3px;
+  margin-bottom: -3px;
+  z-index: 3;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat;
+  background-size: 40% 100%;
+  animation: busy-bar 1s linear infinite;
+}
+.table-wrap.busy table { opacity: 0.6; transition: opacity 0.15s; }
+@keyframes busy-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+/* ---------- skeleton loading ---------- */
+.skel {
+  display: inline-block;
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #e6e9ee 25%, #f2f4f7 37%, #e6e9ee 63%);
+  background-size: 400% 100%;
+  animation: skel-shimmer 1.4s ease infinite;
+}
+.skel-dark { background: linear-gradient(90deg, #273244 25%, #323e55 37%, #273244 63%); background-size: 400% 100%; }
+.skel-nav { display: block; height: 14px; margin: 12px 16px; }
+.skel-line { display: block; height: 14px; margin: 10px 0; }
+.skel-cell { height: 11px; vertical-align: middle; max-width: 160px; }
+.skeleton-table td { padding: 9px; }
+.skeleton-block { padding: 8px 0; }
+@keyframes skel-shimmer { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
+
+/* ---------- a button that is saving ---------- */
+button.busy { position: relative; color: transparent !important; pointer-events: none; }
+button.busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.2);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+}
+button.primary.busy::after { border-color: rgba(255, 255, 255, 0.45); border-top-color: #fff; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .skel, .table-wrap.busy::before, button.busy::after { animation: none; }
+}
+.report-busy { opacity: 0.6; transition: opacity 0.15s; }

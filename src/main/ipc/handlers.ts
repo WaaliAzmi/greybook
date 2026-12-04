@@ -5,10 +5,10 @@ import { firstIssue, settingsSchema } from '@shared/validation'
 import { AppError } from '../errors'
 import { getDb } from '../db/connection'
 import { listUsers } from '../db/repos/users'
-import { listParties } from '../db/repos/parties'
-import { listQualities } from '../db/repos/qualities'
-import { listEntries, lotInUse } from '../db/repos/entries'
-import { listPayments } from '../db/repos/payments'
+import { listParties, listPartiesPage } from '../db/repos/parties'
+import { listQualities, listQualitiesPage } from '../db/repos/qualities'
+import { listEntries, listEntriesPage, lotInUse } from '../db/repos/entries'
+import { listPayments, listPaymentsPage } from '../db/repos/payments'
 import { getSettings, saveSettings } from '../db/repos/settings'
 import * as auth from '../services/auth'
 import * as records from '../services/records'
@@ -58,6 +58,7 @@ const handlers: Registry = {
   'users.remove': { access: 'admin', run: (i, ctx) => auth.removeUser(getDb(), i.id, uid(ctx)) },
 
   'parties.list': { access: 'user', run: (i) => listParties(getDb(), i ?? {}) },
+  'parties.page': { access: 'user', run: (i) => listPartiesPage(getDb(), i ?? {}) },
   'parties.create': { access: 'user', run: (i) => records.createParty(getDb(), i) },
   'parties.update': {
     access: 'user',
@@ -66,6 +67,7 @@ const handlers: Registry = {
   'parties.delete': { access: 'user', run: (i) => records.deleteParty(getDb(), i.id) },
 
   'qualities.list': { access: 'user', run: (i) => listQualities(getDb(), i ?? {}) },
+  'qualities.page': { access: 'user', run: (i) => listQualitiesPage(getDb(), i ?? {}) },
   'qualities.create': { access: 'user', run: (i) => records.createQuality(getDb(), i) },
   'qualities.update': {
     access: 'user',
@@ -74,6 +76,7 @@ const handlers: Registry = {
   'qualities.delete': { access: 'user', run: (i) => records.deleteQuality(getDb(), i.id) },
 
   'entries.list': { access: 'user', run: (i) => listEntries(getDb(), i) },
+  'entries.page': { access: 'user', run: (i) => listEntriesPage(getDb(), i) },
   'entries.create': { access: 'user', run: (i, ctx) => records.createEntry(getDb(), i, uid(ctx)) },
   'entries.update': { access: 'user', run: ({ id, ...e }) => records.updateEntry(getDb(), id, e) },
   'entries.delete': { access: 'user', run: (i) => records.deleteEntry(getDb(), i.id) },
@@ -83,6 +86,7 @@ const handlers: Registry = {
   'investments.detach': { access: 'user', run: (i) => records.detachInvestment(getDb(), i) },
 
   'payments.list': { access: 'user', run: (i) => listPayments(getDb(), i) },
+  'payments.page': { access: 'user', run: (i) => listPaymentsPage(getDb(), i) },
   'payments.create': { access: 'user', run: (i, ctx) => records.createPayment(getDb(), i, uid(ctx)) },
   'payments.update': { access: 'user', run: ({ id, ...p }) => records.updatePayment(getDb(), id, p) },
   'payments.delete': { access: 'user', run: (i) => records.deletePayment(getDb(), i.id) },

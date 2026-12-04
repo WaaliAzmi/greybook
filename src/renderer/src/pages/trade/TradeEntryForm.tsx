@@ -388,7 +388,7 @@ export function TradeEntryForm(props: {
           <button type="button" onClick={props.onClose}>
             Close
           </button>
-          <button type="submit" className="primary" disabled={busy}>
+          <button type="submit" className={`primary ${busy ? 'busy' : ''}`} disabled={busy}>
             Save
           </button>
         </div>

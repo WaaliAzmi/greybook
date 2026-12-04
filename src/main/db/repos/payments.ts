@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
-import type { Payment, PaymentDirection, PaymentFilter, PaymentInput, PaymentMode } from '@shared/types'
+import type { PageOf, PageQuery, Payment, PaymentDirection, PaymentFilter, PaymentInput, PaymentMode, PaymentTotals } from '@shared/types'
+import { cleanPageQuery } from '@shared/validation'
 
 interface PaymentRow {
   id: number
@@ -33,23 +34,43 @@ export const mapPayment = (r: PaymentRow): Payment => ({
 
 const SELECT = `SELECT y.*, p.name AS party_name FROM payments y JOIN parties p ON p.id = y.party_id`
 
-export function listPayments(db: Database.Database, f: PaymentFilter): Payment[] {
+function paymentWhere(f: PaymentFilter): { sql: string; params: Record<string, unknown> } {
   const where: string[] = []
   if (f.direction) where.push('y.direction = @direction')
   if (f.from) where.push('y.date >= @from')
   if (f.to) where.push('y.date <= @to')
   if (f.partyId) where.push('y.party_id = @partyId')
   if (f.mode) where.push('y.mode = @mode')
-  const rows = db
-    .prepare(`${SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY y.date, y.id`)
-    .all({
+  return {
+    sql: where.length ? 'WHERE ' + where.join(' AND ') : '',
+    params: {
       direction: f.direction ?? null,
       from: f.from ?? null,
       to: f.to ?? null,
       partyId: f.partyId ?? null,
       mode: f.mode ?? null
-    })
-  return (rows as PaymentRow[]).map(mapPayment)
+    }
+  }
+}
+
+export function listPayments(db: Database.Database, f: PaymentFilter): Payment[] {
+  const w = paymentWhere(f)
+  return (db.prepare(`${SELECT} ${w.sql} ORDER BY y.date, y.id`).all(w.params) as PaymentRow[]).map(mapPayment)
+}
+
+/** One batch of payments by date, with the count and total of every match. */
+export function listPaymentsPage(db: Database.Database, f: PaymentFilter & Partial<PageQuery>): PageOf<Payment, PaymentTotals> {
+  const q = cleanPageQuery(f)
+  const w = paymentWhere(f)
+  const agg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(y.amount_paisa), 0) AS amount FROM payments y ${w.sql}`).get(w.params) as {
+    n: number
+    amount: number
+  }
+  const dir = q.sort === 'desc' ? 'DESC' : 'ASC'
+  const rows = db
+    .prepare(`${SELECT} ${w.sql} ORDER BY y.date ${dir}, y.id ${dir} LIMIT @limit OFFSET @offset`)
+    .all({ ...w.params, limit: q.pageSize, offset: q.offset }) as PaymentRow[]
+  return { rows: rows.map(mapPayment), total: agg.n, page: q.page, pageSize: q.pageSize, totals: { amountPaisa: agg.amount } }
 }
 
 export function listPaymentsByLot(db: Database.Database, lotNo: number): Payment[] {

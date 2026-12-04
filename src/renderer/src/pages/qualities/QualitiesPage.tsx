@@ -1,11 +1,13 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Quality } from '@shared/types'
 import { call, errorText } from '../../api'
-import { useApp, useLoader } from '../../context'
+import { useApp } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
 import { Field, Form } from '../../components/Form'
 import { Modal } from '../../components/Modal'
 import { useAltKey } from '../../hooks/useHotkey'
+import { FiltersButton, Pager } from '../../components/ListControls'
+import { useFilters, usePagedList } from '../../hooks/usePagedList'
 
 const columns: DataColumn<Quality>[] = [
   { header: 'Quality', type: 'text', value: (q) => q.name },
@@ -16,16 +18,14 @@ const columns: DataColumn<Quality>[] = [
 /** Saved cloth qualities, e.g. 40 40 76 86 90" Cotton 1/4 Auto-Jet. */
 export function QualitiesPage(): ReactNode {
   const { toast, confirm } = useApp()
-  const [search, setSearch] = useState('')
-  const [showInactive, setShowInactive] = useState(false)
   const [editing, setEditing] = useState<Quality | 'new' | null>(null)
-  const list = useLoader(() => call('qualities.list', { includeInactive: true }), [])
+  const filters = useFilters({ search: '', showInactive: false })
+  const list = usePagedList('qualities', (q) => call('qualities.page', q), {
+    search: filters.applied.search.trim() || undefined,
+    includeInactive: filters.applied.showInactive || undefined
+  })
   useAltKey('n', () => setEditing('new'))
-
-  const rows = useMemo(() => {
-    const q = search.replace(/\s+/g, ' ').trim().toLowerCase()
-    return (list.data ?? []).filter((x) => (showInactive || x.isActive) && (!q || x.name.toLowerCase().includes(q)))
-  }, [list.data, search, showInactive])
+  const rows = list.rows
 
   const remove = async (q: Quality): Promise<void> => {
     const ok = await confirm({
@@ -48,22 +48,28 @@ export function QualitiesPage(): ReactNode {
   }
 
   return (
-    <div className="page narrow">
+    <div className="page narrow fill">
       <div className="page-head">
         <h1>Qualities</h1>
         <button className="primary" onClick={() => setEditing('new')}>
           New Quality <kbd>Alt+N</kbd>
         </button>
       </div>
-      <div className="filters">
-        <label className="field inline grow">
-          <span>Search</span>
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder='e.g. 76 86 or Auto-Jet' />
-        </label>
-        <label className="field inline check">
-          <span>Show inactive</span>
-          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-        </label>
+      <div className="list-toolbar">
+        <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
+          <label className="field inline grow">
+            <span>Search</span>
+            <input
+              value={filters.draft.search}
+              onChange={(e) => filters.setDraft({ search: e.target.value })}
+              placeholder="e.g. 76 86 or Auto-Jet"
+            />
+          </label>
+          <label className="field inline check">
+            <span>Show inactive</span>
+            <input type="checkbox" checked={filters.draft.showInactive} onChange={(e) => filters.setDraft({ showInactive: e.target.checked })} />
+          </label>
+        </FiltersButton>
       </div>
       {list.error && <div className="form-error">{list.error}</div>}
       <DataTable
@@ -71,11 +77,26 @@ export function QualitiesPage(): ReactNode {
         rows={rows}
         onOpen={(q) => setEditing(q)}
         onDelete={(q) => void remove(q)}
+        loading={list.firstLoad}
+        busy={list.loading && !list.firstLoad}
+        skeletonRows={Math.min(list.pageSize, 12)}
         emptyText={
-          list.loading
-            ? 'Loading…'
+          filters.activeCount
+            ? 'No qualities match these filters'
             : 'No qualities yet. Press Alt+N, or type a new quality in a Purchase or Sale form and choose "Save new quality".'
         }
+      />
+      <Pager
+        page={list.page}
+        pageSize={list.pageSize}
+        total={list.data?.total ?? 0}
+        loading={list.loading}
+        onPage={list.setPage}
+        onPageSize={list.setPageSize}
+        sort={list.sort}
+        onSort={list.setSort}
+        sortLabels={['Name A → Z', 'Name Z → A']}
+        noun="qualities"
       />
       <p className="muted small">
         Renaming a quality changes it on every purchase and sale that uses it. Qualities in use cannot be deleted; make
@@ -137,7 +158,7 @@ function QualityForm(props: { quality: Quality | null; onClose: () => void; onSa
           <button type="button" onClick={props.onClose}>
             Close
           </button>
-          <button type="submit" className="primary" disabled={busy}>
+          <button type="submit" className={`primary ${busy ? 'busy' : ''}`} disabled={busy}>
             Save
           </button>
         </div>

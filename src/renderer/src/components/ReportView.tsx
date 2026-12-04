@@ -1,10 +1,29 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { formatCell, isNumericType, type ReportDoc, type ReportSection } from '@shared/report'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@shared/types'
+import { Pager } from './ListControls'
+
+/** Batch size for reports on screen, remembered on this computer. Print / Excel / PDF use every row. */
+function reportPageSize(): number {
+  try {
+    const n = Number(localStorage.getItem('greybook.list.report'))
+    return (PAGE_SIZES as readonly number[]).includes(n) ? n : DEFAULT_PAGE_SIZE
+  } catch {
+    return DEFAULT_PAGE_SIZE
+  }
+}
 import { errorText } from '../api'
 import { useApp } from '../context'
 import { getPlatform } from '../platform'
 
 function Section({ s }: { s: ReportSection }): ReactNode {
+  const [pageSize, setPageSize] = useState(reportPageSize)
+  const [page, setPage] = useState(1)
+  // a new report (other filters) starts on page 1
+  useEffect(() => setPage(1), [s])
+  const paged = s.rows.length > PAGE_SIZES[0]
+  const last = Math.max(1, Math.ceil(s.rows.length / pageSize))
+  const shown = paged ? s.rows.slice((Math.min(page, last) - 1) * pageSize, Math.min(page, last) * pageSize) : s.rows
   return (
     <div className="report-section">
       {s.heading && <h3>{s.heading}</h3>}
@@ -27,7 +46,7 @@ function Section({ s }: { s: ReportSection }): ReactNode {
                 </td>
               </tr>
             )}
-            {s.rows.map((r, i) => (
+            {shown.map((r, i) => (
               <tr key={i} className={r.style ?? ''}>
                 {s.columns.map((c) => (
                   <td key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
@@ -50,6 +69,24 @@ function Section({ s }: { s: ReportSection }): ReactNode {
           )}
         </table>
       </div>
+      {paged && (
+        <Pager
+          page={Math.min(page, last)}
+          pageSize={pageSize}
+          total={s.rows.length}
+          onPage={setPage}
+          onPageSize={(n) => {
+            setPageSize(n)
+            setPage(1)
+            try {
+              localStorage.setItem('greybook.list.report', String(n))
+            } catch {
+              /* not remembered */
+            }
+          }}
+          noun="rows"
+        />
+      )}
     </div>
   )
 }

@@ -1,14 +1,16 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { parseMoney, toEditText } from '@shared/money'
 import { PARTY_TYPE_LABEL, type Party, type PartyInput, type PartyType, type Side } from '@shared/types'
 import { call, errorText } from '../../api'
-import { useApp, useLoader } from '../../context'
+import { useApp } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
 import { Field, Form } from '../../components/Form'
 import { DecimalInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { useAltKey } from '../../hooks/useHotkey'
+import { FiltersButton, Pager } from '../../components/ListControls'
+import { useFilters, usePagedList } from '../../hooks/usePagedList'
 
 const columns: DataColumn<Party>[] = [
   { header: 'Name', type: 'text', value: (p) => p.name },
@@ -26,22 +28,16 @@ const columns: DataColumn<Party>[] = [
 
 export function PartiesPage(): ReactNode {
   const { toast, confirm } = useApp()
-  const [type, setType] = useState<'' | PartyType>('')
-  const [search, setSearch] = useState('')
-  const [showInactive, setShowInactive] = useState(false)
   const [editing, setEditing] = useState<Party | 'new' | null>(null)
-  const list = useLoader(() => call('parties.list', { includeInactive: true }), [])
+  const filters = useFilters({ search: '', type: '' as '' | PartyType, showInactive: false })
+  const { search, type, showInactive } = filters.applied
+  const list = usePagedList('parties', (q) => call('parties.page', q), {
+    search: search.trim() || undefined,
+    type: type || undefined,
+    includeInactive: showInactive || undefined
+  })
   useAltKey('n', () => setEditing('new'))
-
-  const rows = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return (list.data ?? []).filter(
-      (p) =>
-        (showInactive || p.isActive) &&
-        (!type || p.type === type) &&
-        (!q || p.name.toLowerCase().includes(q) || (p.phone ?? '').includes(q))
-    )
-  }, [list.data, type, search, showInactive])
+  const rows = list.rows
 
   const remove = async (p: Party): Promise<void> => {
     const ok = await confirm({
@@ -61,32 +57,34 @@ export function PartiesPage(): ReactNode {
   }
 
   return (
-    <div className="page">
+    <div className="page fill">
       <div className="page-head">
         <h1>Parties</h1>
         <button className="primary" onClick={() => setEditing('new')}>
           New Party <kbd>Alt+N</kbd>
         </button>
       </div>
-      <div className="filters">
-        <label className="field inline grow">
-          <span>Search</span>
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or phone" />
-        </label>
-        <label className="field inline">
-          <span>Type</span>
-          <select value={type} onChange={(e) => setType(e.target.value as '' | PartyType)}>
-            <option value="">All</option>
-            <option value="supplier">Suppliers</option>
-            <option value="customer">Customers</option>
-            <option value="both">Both</option>
-            <option value="investor">Investors</option>
-          </select>
-        </label>
-        <label className="field inline check">
-          <span>Show inactive</span>
-          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-        </label>
+      <div className="list-toolbar">
+        <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
+          <label className="field inline grow">
+            <span>Search</span>
+            <input value={filters.draft.search} onChange={(e) => filters.setDraft({ search: e.target.value })} placeholder="Name or phone" />
+          </label>
+          <label className="field inline">
+            <span>Type</span>
+            <select value={filters.draft.type} onChange={(e) => filters.setDraft({ type: e.target.value as '' | PartyType })}>
+              <option value="">All</option>
+              <option value="supplier">Suppliers</option>
+              <option value="customer">Customers</option>
+              <option value="both">Both</option>
+              <option value="investor">Investors</option>
+            </select>
+          </label>
+          <label className="field inline check">
+            <span>Show inactive</span>
+            <input type="checkbox" checked={filters.draft.showInactive} onChange={(e) => filters.setDraft({ showInactive: e.target.checked })} />
+          </label>
+        </FiltersButton>
       </div>
       {list.error && <div className="form-error">{list.error}</div>}
       <DataTable
@@ -94,7 +92,22 @@ export function PartiesPage(): ReactNode {
         rows={rows}
         onOpen={(p) => setEditing(p)}
         onDelete={(p) => void remove(p)}
-        emptyText={list.loading ? 'Loading…' : 'No parties yet. Press Alt+N to add one.'}
+        loading={list.firstLoad}
+        busy={list.loading && !list.firstLoad}
+        skeletonRows={Math.min(list.pageSize, 12)}
+        emptyText={filters.activeCount ? 'No parties match these filters' : 'No parties yet. Press Alt+N to add one.'}
+      />
+      <Pager
+        page={list.page}
+        pageSize={list.pageSize}
+        total={list.data?.total ?? 0}
+        loading={list.loading}
+        onPage={list.setPage}
+        onPageSize={list.setPageSize}
+        sort={list.sort}
+        onSort={list.setSort}
+        sortLabels={['Name A → Z', 'Name Z → A']}
+        noun="parties"
       />
       {editing && (
         <PartyForm party={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={list.reload} />
@@ -217,7 +230,7 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
           <button type="button" onClick={props.onClose}>
             Close
           </button>
-          <button type="submit" className="primary" disabled={busy}>
+          <button type="submit" className={`primary ${busy ? 'busy' : ''}`} disabled={busy}>
             Save
           </button>
         </div>

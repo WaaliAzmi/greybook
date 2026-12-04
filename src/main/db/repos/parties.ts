@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
-import type { Party, PartyInput, PartyType, Side } from '@shared/types'
+import type { PageOf, PageQuery, Party, PartyFilter, PartyInput, PartyType, Side } from '@shared/types'
+import { cleanPageQuery } from '@shared/validation'
 
 interface PartyRow {
   id: number
@@ -44,6 +45,30 @@ export function listParties(
   if (!opts.includeInactive) where.push('is_active = 1')
   const sql = `SELECT * FROM parties ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY name`
   return (db.prepare(sql).all(...params) as PartyRow[]).map(mapParty)
+}
+
+/** One batch of parties by name (A→Z for 'asc'), filtered by type, name/phone and active. */
+export function listPartiesPage(db: Database.Database, f: PartyFilter & Partial<PageQuery>): PageOf<Party> {
+  const q = cleanPageQuery(f)
+  const where: string[] = []
+  const params: Record<string, unknown> = {}
+  if (f.type) {
+    where.push('type = @type')
+    params.type = f.type
+  }
+  if (!f.includeInactive) where.push('is_active = 1')
+  const search = f.search?.trim().toLowerCase()
+  if (search) {
+    where.push("(lower(name) LIKE @search ESCAPE '\\' OR COALESCE(phone, '') LIKE @search ESCAPE '\\')")
+    params.search = `%${search.replace(/[\\%_]/g, (c) => '\\' + c)}%`
+  }
+  const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM parties ${w}`).get(params) as { n: number }).n
+  const dir = q.sort === 'desc' ? 'DESC' : 'ASC'
+  const rows = db
+    .prepare(`SELECT * FROM parties ${w} ORDER BY name COLLATE NOCASE ${dir}, id ${dir} LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit: q.pageSize, offset: q.offset }) as PartyRow[]
+  return { rows: rows.map(mapParty), total, page: q.page, pageSize: q.pageSize, totals: null }
 }
 
 export function getParty(db: Database.Database, id: number): Party | null {

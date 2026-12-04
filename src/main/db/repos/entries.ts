@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { TradeCalcResult } from '@shared/calc'
-import type { EntryFilter, TradeEntry, TradeEntryInput, TradeKind } from '@shared/types'
+import type { EntryFilter, EntryTotals, PageOf, PageQuery, TradeEntry, TradeEntryInput, TradeKind } from '@shared/types'
+import { cleanPageQuery } from '@shared/validation'
 import { investorsForEntries } from './investments'
 
 interface EntryRow {
@@ -67,7 +68,7 @@ const SELECT = `SELECT e.*, p.name AS party_name, q.name AS quality_name
   JOIN parties p ON p.id = e.party_id
   LEFT JOIN qualities q ON q.id = e.quality_id`
 
-export function listEntries(db: Database.Database, f: EntryFilter): TradeEntry[] {
+function entryWhere(f: EntryFilter): { sql: string; params: Record<string, unknown> } {
   const where = ['e.kind = @kind']
   if (f.from) where.push('e.date >= @from')
   if (f.to) where.push('e.date <= @to')
@@ -81,16 +82,62 @@ export function listEntries(db: Database.Database, f: EntryFilter): TradeEntry[]
   if (f.unfunded) {
     where.push('COALESCE((SELECT SUM(x.share_bp) FROM purchase_investors x WHERE x.entry_id = e.id), 0) < 10000')
   }
-  const rows = db.prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY e.date, e.id`).all({
-    kind: f.kind,
-    from: f.from ?? null,
-    to: f.to ?? null,
-    partyId: f.partyId ?? null,
-    lotNo: f.lotNo ?? null,
-    qualityId: f.qualityId ?? null,
-    investorId: f.investorId ?? null
-  })
+  return {
+    sql: where.join(' AND '),
+    params: {
+      kind: f.kind,
+      from: f.from ?? null,
+      to: f.to ?? null,
+      partyId: f.partyId ?? null,
+      lotNo: f.lotNo ?? null,
+      qualityId: f.qualityId ?? null,
+      investorId: f.investorId ?? null
+    }
+  }
+}
+
+export function listEntries(db: Database.Database, f: EntryFilter): TradeEntry[] {
+  const w = entryWhere(f)
+  const rows = db.prepare(`${SELECT} WHERE ${w.sql} ORDER BY e.date, e.id`).all(w.params)
   return withInvestors(db, (rows as EntryRow[]).map(mapEntry))
+}
+
+/** One batch of entries by date (ties by entry order), with the count and totals of every match. */
+export function listEntriesPage(
+  db: Database.Database,
+  f: EntryFilter & Partial<PageQuery>
+): PageOf<TradeEntry, EntryTotals> {
+  const q = cleanPageQuery(f)
+  const w = entryWhere(f)
+  const agg = db
+    .prepare(
+      `SELECT COUNT(*) AS n,
+         COALESCE(SUM(e.meters_cm), 0) AS meters, COALESCE(SUM(e.l_short_cm), 0) AS lshort,
+         COALESCE(SUM(e.rejection_cm), 0) AS rej, COALESCE(SUM(e.net_meters_cm), 0) AS net,
+         COALESCE(SUM(e.amount_ex_gst_paisa), 0) AS ex, COALESCE(SUM(e.gst_amount_paisa), 0) AS gst,
+         COALESCE(SUM(e.amount_inc_gst_paisa), 0) AS inc
+       FROM trade_entries e WHERE ${w.sql}`
+    )
+    .get(w.params) as { n: number; meters: number; lshort: number; rej: number; net: number; ex: number; gst: number; inc: number }
+  const dir = q.sort === 'desc' ? 'DESC' : 'ASC'
+  const rows = db
+    .prepare(`${SELECT} WHERE ${w.sql} ORDER BY e.date ${dir}, e.id ${dir} LIMIT @limit OFFSET @offset`)
+    .all({ ...w.params, limit: q.pageSize, offset: q.offset }) as EntryRow[]
+  return {
+    rows: withInvestors(db, rows.map(mapEntry)),
+    total: agg.n,
+    page: q.page,
+    pageSize: q.pageSize,
+    totals: {
+      metersCm: agg.meters,
+      lShortCm: agg.lshort,
+      rejectionCm: agg.rej,
+      netMetersCm: agg.net,
+      amountExGstPaisa: agg.ex,
+      gstAmountPaisa: agg.gst,
+      amountIncGstPaisa: agg.inc
+    }
+  }
 }
 
 /** All purchases and sales of one party in a date range (for the party ledger). */

@@ -10,6 +10,7 @@ import { Login } from './pages/auth/Login'
 import { LockScreen } from './pages/auth/LockScreen'
 import { UsersPage } from './pages/settings/UsersPage'
 import { IdleWatcher } from './hooks/useIdleLock'
+import { AppSkeleton } from './components/ListControls'
 
 /** Desktop app: local accounts held by the Electron main process. */
 export function App(): ReactNode {
@@ -45,13 +46,15 @@ export function App(): ReactNode {
   const unlock = (password: string): Promise<void> => call('auth.unlock', { password })
 
   if (fatal) return <div className="center-screen error-box">{fatal}</div>
-  if (!status) return <div className="center-screen muted">Loading…</div>
+  if (!status) return <AppSkeleton />
   if (status.needsSetup) return <SetupAdmin onDone={refresh} />
   if (!status.user) return <Login onDone={refresh} />
   if (!settings) {
     return status.locked ? (
       <LockScreen name={status.user.username} onUnlock={unlock} onUnlocked={refresh} onLogout={logout} />
-    ) : null
+    ) : (
+      <AppSkeleton />
+    )
   }
 
   return (

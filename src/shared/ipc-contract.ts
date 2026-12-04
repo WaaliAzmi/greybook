@@ -3,17 +3,23 @@ import type {
   AuthStatus,
   BackupResult,
   EntryFilter,
+  EntryTotals,
   InvestorReport,
   LotReport,
   OutstandingReport,
+  PageOf,
+  PageQuery,
   Party,
+  PartyFilter,
   PartyInput,
   PartyLedgerReport,
   Payment,
   PaymentFilter,
   PaymentInput,
   PaymentsLedgerReport,
+  PaymentTotals,
   Quality,
+  QualityFilter,
   Role,
   SessionUser,
   Settings,
@@ -47,16 +53,21 @@ export interface ApiMethods {
     includeInvestors?: boolean
     includeInactive?: boolean
   }) => Party[]
+  /** one batch of the Parties list, by name */
+  'parties.page': (input: PartyFilter & PageQuery) => PageOf<Party>
   'parties.create': (input: PartyInput) => Party
   'parties.update': (input: PartyInput & { id: number }) => Party
   'parties.delete': (input: { id: number }) => void
 
   'qualities.list': (input: { includeInactive?: boolean }) => Quality[]
+  'qualities.page': (input: QualityFilter & PageQuery) => PageOf<Quality>
   'qualities.create': (input: { name: string }) => Quality
   'qualities.update': (input: { id: number; name: string; isActive: boolean }) => Quality
   'qualities.delete': (input: { id: number }) => void
 
   'entries.list': (input: EntryFilter) => TradeEntry[]
+  /** one batch of purchases or sales by date, with the count and totals of every matching entry */
+  'entries.page': (input: EntryFilter & PageQuery) => PageOf<TradeEntry, EntryTotals>
   'entries.create': (input: TradeEntryInput) => TradeEntry
   'entries.update': (input: TradeEntryInput & { id: number }) => TradeEntry
   'entries.delete': (input: { id: number }) => void
@@ -67,6 +78,7 @@ export interface ApiMethods {
   'investments.detach': (input: { investorId: number; entryId: number }) => void
 
   'payments.list': (input: PaymentFilter) => Payment[]
+  'payments.page': (input: PaymentFilter & PageQuery) => PageOf<Payment, PaymentTotals>
   'payments.create': (input: PaymentInput) => Payment
   'payments.update': (input: PaymentInput & { id: number }) => Payment
   'payments.delete': (input: { id: number }) => void

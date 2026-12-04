@@ -328,7 +328,7 @@ function AttachDialog(props: { investorId: number; onClose: () => void; onDone: 
           <button type="button" onClick={props.onClose}>
             Close
           </button>
-          <button type="submit" className="primary" disabled={busy || pickedIds.length === 0}>
+          <button type="submit" className={`primary ${busy ? 'busy' : ''}`} disabled={busy || pickedIds.length === 0}>
             Attach
           </button>
         </div>

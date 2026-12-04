@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isIsoDate } from './dates'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, type PageQuery, type SortDir } from './types'
 
 export { isIsoDate }
 
@@ -137,6 +138,14 @@ export const settingsSchema = z.object({
   idleLockMinutes: z.number().int().min(1).max(480),
   reportPaper: z.enum(['A4', 'Legal'])
 })
+
+/** A page request made safe: page ≥ 1, a known batch size (else the default), asc unless desc. */
+export function cleanPageQuery(q: Partial<PageQuery> | undefined): PageQuery & { offset: number } {
+  const pageSize = (PAGE_SIZES as readonly number[]).includes(Number(q?.pageSize)) ? Number(q!.pageSize) : DEFAULT_PAGE_SIZE
+  const page = Number.isInteger(q?.page) && q!.page! >= 1 ? Math.min(q!.page!, 1_000_000) : 1
+  const sort: SortDir = q?.sort === 'desc' ? 'desc' : 'asc'
+  return { page, pageSize, sort, offset: (page - 1) * pageSize }
+}
 
 /** Turn a zod error into one readable sentence. */
 export function firstIssue(err: z.ZodError): string {

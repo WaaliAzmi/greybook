@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { monthStart, today } from '@shared/dates'
+import { today } from '@shared/dates'
 import { formatRs, parseMoney, toEditText } from '@shared/money'
 import {
   PAYMENT_MODES,
@@ -18,6 +18,8 @@ import { Field, Form } from '../../components/Form'
 import { DateInput, DateRange, DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
+import { FiltersButton, Pager } from '../../components/ListControls'
+import { useFilters, usePagedList } from '../../hooks/usePagedList'
 import { useAltKey } from '../../hooks/useHotkey'
 
 const columns: DataColumn<Payment>[] = [
@@ -33,9 +35,9 @@ const columns: DataColumn<Payment>[] = [
 export function PaymentsPage({ direction }: { direction: PaymentDirection }): ReactNode {
   const { toast, confirm } = useApp()
   const received = direction === 'received'
-  const [from, setFrom] = useState(monthStart())
-  const [to, setTo] = useState(today())
-  const [partyId, setPartyId] = useState<number | null>(null)
+  // all payments from the start by default; filters only if wanted
+  const filters = useFilters({ from: '', to: '', partyId: null as number | null })
+  const { from, to, partyId } = filters.applied
   const [editing, setEditing] = useState<Payment | 'new' | null>(null)
 
   const parties = useLoader(
@@ -43,10 +45,12 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
     () => call('parties.list', { usage: received ? 'customer' : 'supplier', includeInvestors: true, includeInactive: true }),
     [direction]
   )
-  const list = useLoader(
-    () => call('payments.list', { direction, from, to, partyId: partyId ?? undefined }),
-    [direction, from, to, partyId]
-  )
+  const list = usePagedList(`payments.${direction}`, (q) => call('payments.page', q), {
+    direction,
+    from: from || undefined,
+    to: to || undefined,
+    partyId: partyId ?? undefined
+  })
   useAltKey('n', () => setEditing('new'))
 
   const remove = async (p: Payment): Promise<void> => {
@@ -66,35 +70,57 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
     }
   }
 
-  const rows = list.data ?? []
-  const total = rows.reduce((n, p) => n + p.amountPaisa, 0)
+  const rows = list.rows
+  const n = list.data?.total ?? 0
   const formParties = (parties.data ?? []).filter(
     (p) => p.isActive || (editing !== 'new' && editing !== null && editing.partyId === p.id)
   )
 
   return (
-    <div className="page">
+    <div className="page fill">
       <div className="page-head">
         <h1>{received ? 'Payments Received' : 'Payments Paid'}</h1>
         <button className="primary" onClick={() => setEditing('new')}>
           New Payment <kbd>Alt+N</kbd>
         </button>
       </div>
-      <div className="filters">
-        <DateRange from={from} to={to} onChange={(a, b) => (setFrom(a), setTo(b))} />
-        <label className="field inline grow">
-          <span>Party</span>
-          <PartyCombobox parties={parties.data ?? []} value={partyId} onChange={setPartyId} placeholder="All" allowClear />
-        </label>
+      <div className="list-toolbar">
+        <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
+          <DateRange from={filters.draft.from} to={filters.draft.to} onChange={(a, b) => filters.setDraft({ from: a, to: b })} />
+          <label className="field inline grow">
+            <span>Party</span>
+            <PartyCombobox
+              parties={parties.data ?? []}
+              value={filters.draft.partyId}
+              onChange={(v) => filters.setDraft({ partyId: v })}
+              placeholder="All"
+              allowClear
+            />
+          </label>
+        </FiltersButton>
       </div>
       {list.error && <div className="form-error">{list.error}</div>}
       <DataTable
         columns={columns}
         rows={rows}
-        totals={{ 1: `${rows.length} payment${rows.length === 1 ? '' : 's'}`, 2: total }}
+        totals={list.data ? { 1: `Total of ${n.toLocaleString('en-PK')} payment${n === 1 ? '' : 's'}`, 2: list.data.totals.amountPaisa } : undefined}
         onOpen={(p) => setEditing(p)}
         onDelete={(p) => void remove(p)}
-        emptyText={list.loading ? 'Loading…' : 'No payments in this period'}
+        loading={list.firstLoad}
+        busy={list.loading && !list.firstLoad}
+        skeletonRows={Math.min(list.pageSize, 12)}
+        emptyText={filters.activeCount ? 'No payments match these filters' : 'No payments yet. Press Alt+N to add one.'}
+      />
+      <Pager
+        page={list.page}
+        pageSize={list.pageSize}
+        total={n}
+        loading={list.loading}
+        onPage={list.setPage}
+        onPageSize={list.setPageSize}
+        sort={list.sort}
+        onSort={list.setSort}
+        noun="payments"
       />
       {editing && (
         <PaymentForm
@@ -209,7 +235,7 @@ function PaymentForm(props: {
           <button type="button" onClick={props.onClose}>
             Close
           </button>
-          <button type="submit" className="primary" disabled={busy}>
+          <button type="submit" className={`primary ${busy ? 'busy' : ''}`} disabled={busy}>
             Save
           </button>
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ReportDoc } from '@shared/report'
 import { errorText } from '../../api'
 import { ReportToolbar, ReportView } from '../../components/ReportView'
+import { Skeleton } from '../../components/ListControls'
 
 /**
  * Common report layout: filters on top, Print/Excel/PDF on the right, report below.
@@ -47,9 +48,18 @@ export function ReportPage(props: {
       <div className="filters">{props.filters}</div>
       {error && <div className="form-error">{error}</div>}
       {doc ? (
-        <ReportView doc={doc} />
+        <div className={loading ? 'report-busy' : ''} aria-busy={loading}>
+          <ReportView doc={doc} />
+        </div>
       ) : (
-        !error && <div className="placeholder muted">{loading ? 'Loading…' : props.placeholder ?? ''}</div>
+        !error &&
+        (loading ? (
+          <div className="card" aria-busy="true">
+            <Skeleton lines={10} />
+          </div>
+        ) : (
+          <div className="placeholder muted">{props.placeholder ?? ''}</div>
+        ))
       )}
     </div>
   )

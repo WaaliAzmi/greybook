@@ -162,6 +162,57 @@ export interface PaymentFilter {
   mode?: PaymentMode
 }
 
+/* ---------- Lists in batches ---------- */
+
+export type SortDir = 'asc' | 'desc'
+/** Batch sizes the lists offer; the first is the default. */
+export const PAGE_SIZES = [25, 50, 75, 100] as const
+export const DEFAULT_PAGE_SIZE = 25
+
+/** Which batch to load: page counts from 1. Lists sort by date (parties and qualities by name). */
+export interface PageQuery {
+  page: number
+  pageSize: number
+  sort: SortDir
+}
+
+export interface PageOf<T, Totals = null> {
+  rows: T[]
+  /** how many rows match the filters, across all pages */
+  total: number
+  page: number
+  pageSize: number
+  /** sums over every matching row, not just this page */
+  totals: Totals
+}
+
+export interface EntryTotals {
+  metersCm: number
+  lShortCm: number
+  rejectionCm: number
+  netMetersCm: number
+  amountExGstPaisa: number
+  gstAmountPaisa: number
+  amountIncGstPaisa: number
+}
+
+export interface PaymentTotals {
+  amountPaisa: number
+}
+
+export interface PartyFilter {
+  type?: PartyType
+  /** part of the name or phone */
+  search?: string
+  includeInactive?: boolean
+}
+
+export interface QualityFilter {
+  /** part of the name (spaces don't matter) */
+  search?: string
+  includeInactive?: boolean
+}
+
 /* ---------- Reports ---------- */
 
 export interface PartyLedgerReport {

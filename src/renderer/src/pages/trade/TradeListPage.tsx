@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react'
-import { monthStart, today } from '@shared/dates'
 import { formatPercent } from '@shared/money'
 import type { Quality, TradeEntry, TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
@@ -7,6 +6,8 @@ import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
 import { DateRange, IntInput } from '../../components/inputs'
+import { FiltersButton, Pager } from '../../components/ListControls'
+import { useFilters, usePagedList } from '../../hooks/usePagedList'
 import { PartyCombobox } from '../../components/PartyCombobox'
 import { useAltKey } from '../../hooks/useHotkey'
 import { TradeEntryForm } from './TradeEntryForm'
@@ -38,17 +39,12 @@ export function tradeColumns(kind: TradeKind): DataColumn<TradeEntry>[] {
   return cols.filter((c): c is DataColumn<TradeEntry> => c !== null)
 }
 
-const sum = (rows: TradeEntry[], f: (e: TradeEntry) => number): number => rows.reduce((n, e) => n + f(e), 0)
-
 export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   const { toast, confirm } = useApp()
   const isSale = kind === 'sale'
-  const [from, setFrom] = useState(monthStart())
-  const [to, setTo] = useState(today())
-  const [partyId, setPartyId] = useState<number | null>(null)
-  const [lot, setLot] = useState('')
-  const [noLot, setNoLot] = useState(false)
-  const [qualityId, setQualityId] = useState<number | null>(null)
+  // all entries from the start by default; filters only if wanted
+  const filters = useFilters({ from: '', to: '', partyId: null as number | null, lot: '', noLot: false, qualityId: null as number | null })
+  const { from, to, partyId, lot, noLot, qualityId } = filters.applied
   const [editing, setEditing] = useState<TradeEntry | 'new' | null>(null)
 
   const parties = useLoader(
@@ -60,19 +56,15 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
     () => (isSale ? Promise.resolve([]) : call('parties.list', { usage: 'investor', includeInactive: true })),
     [kind]
   )
-  const list = useLoader(
-    () =>
-      call('entries.list', {
-        kind,
-        from: from || undefined,
-        to: to || undefined,
-        partyId: partyId ?? undefined,
-        lotNo: !noLot && lot ? Number(lot) : undefined,
-        noLot: noLot || undefined,
-        qualityId: qualityId ?? undefined
-      }),
-    [kind, from, to, partyId, lot, noLot, qualityId]
-  )
+  const list = usePagedList(`entries.${kind}`, (q) => call('entries.page', q), {
+    kind,
+    from: from || undefined,
+    to: to || undefined,
+    partyId: partyId ?? undefined,
+    lotNo: !noLot && lot ? Number(lot) : undefined,
+    noLot: noLot || undefined,
+    qualityId: qualityId ?? undefined
+  })
   const addQuality = (q: Quality): void =>
     qualities.setData((list) =>
       [...(list ?? []).filter((x) => x.id !== q.id), q].sort((a, b) => a.name.localeCompare(b.name))
@@ -102,19 +94,24 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
     }
   }
 
-  const rows = list.data ?? []
+  const rows = list.rows
   const columns = tradeColumns(kind)
   const idx = (h: string): number => columns.findIndex((c) => c.header === h)
-  const totals = {
-    [idx(isSale ? 'Customer' : 'Supplier')]: `${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}`,
-    [idx('Meters')]: sum(rows, (e) => e.metersCm),
-    [idx('L-Short')]: sum(rows, (e) => e.lShortCm),
-    [idx('Rejection')]: sum(rows, (e) => e.rejectionCm),
-    [idx('Net Meters')]: sum(rows, (e) => e.netMetersCm),
-    [idx('Total w/o GST')]: sum(rows, (e) => e.amountExGstPaisa),
-    [idx('GST')]: sum(rows, (e) => e.gstAmountPaisa),
-    [idx('Total with GST')]: sum(rows, (e) => e.amountIncGstPaisa)
-  }
+  // totals cover every matching entry (all pages), worked out by the server
+  const t = list.data?.totals
+  const n = list.data?.total ?? 0
+  const totals = t
+    ? {
+        [idx(isSale ? 'Customer' : 'Supplier')]: `Total of ${n.toLocaleString('en-PK')} entr${n === 1 ? 'y' : 'ies'}`,
+        [idx('Meters')]: t.metersCm,
+        [idx('L-Short')]: t.lShortCm,
+        [idx('Rejection')]: t.rejectionCm,
+        [idx('Net Meters')]: t.netMetersCm,
+        [idx('Total w/o GST')]: t.amountExGstPaisa,
+        [idx('GST')]: t.gstAmountPaisa,
+        [idx('Total with GST')]: t.amountIncGstPaisa
+      }
+    : undefined
   // active parties only for new entries; inactive kept so old entries still show their party
   const formParties = (parties.data ?? []).filter(
     (p) => p.isActive || (editing !== 'new' && editing !== null && editing.partyId === p.id)
@@ -127,37 +124,51 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   )
 
   return (
-    <div className="page">
+    <div className="page fill">
       <div className="page-head">
         <h1>{isSale ? 'Sales' : 'Purchases'}</h1>
         <button className="primary" onClick={() => setEditing('new')}>
           New {isSale ? 'Sale' : 'Purchase'} <kbd>Alt+N</kbd>
         </button>
       </div>
-      <div className="filters">
-        <DateRange from={from} to={to} onChange={(a, b) => (setFrom(a), setTo(b))} />
-        <label className="field inline grow">
-          <span>{isSale ? 'Customer' : 'Supplier'}</span>
-          <PartyCombobox parties={parties.data ?? []} value={partyId} onChange={setPartyId} placeholder="All" allowClear />
-        </label>
-        <label className="field inline">
-          <span>Lot No.</span>
-          <IntInput value={noLot ? '' : lot} onChange={setLot} placeholder="All" style={{ width: 90 }} disabled={noLot} />
-        </label>
-        <label className="field inline check" title="Entries saved without a Lot No.">
-          <span>No lot yet</span>
-          <input type="checkbox" checked={noLot} onChange={(e) => setNoLot(e.target.checked)} />
-        </label>
-        <label className="field inline grow">
-          <span>Quality</span>
-          <QualityCombobox
-            qualities={qualities.data ?? []}
-            value={qualityId}
-            onChange={setQualityId}
-            allowCreate={false}
-            placeholder="All"
-          />
-        </label>
+      <div className="list-toolbar">
+        <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
+          <DateRange from={filters.draft.from} to={filters.draft.to} onChange={(a, b) => filters.setDraft({ from: a, to: b })} />
+          <label className="field inline grow">
+            <span>{isSale ? 'Customer' : 'Supplier'}</span>
+            <PartyCombobox
+              parties={parties.data ?? []}
+              value={filters.draft.partyId}
+              onChange={(v) => filters.setDraft({ partyId: v })}
+              placeholder="All"
+              allowClear
+            />
+          </label>
+          <label className="field inline">
+            <span>Lot No.</span>
+            <IntInput
+              value={filters.draft.noLot ? '' : filters.draft.lot}
+              onChange={(v) => filters.setDraft({ lot: v })}
+              placeholder="All"
+              style={{ width: 90 }}
+              disabled={filters.draft.noLot}
+            />
+          </label>
+          <label className="field inline check" title="Entries saved without a Lot No.">
+            <span>No lot yet</span>
+            <input type="checkbox" checked={filters.draft.noLot} onChange={(e) => filters.setDraft({ noLot: e.target.checked })} />
+          </label>
+          <label className="field inline grow">
+            <span>Quality</span>
+            <QualityCombobox
+              qualities={qualities.data ?? []}
+              value={filters.draft.qualityId}
+              onChange={(v) => filters.setDraft({ qualityId: v })}
+              allowCreate={false}
+              placeholder="All"
+            />
+          </label>
+        </FiltersButton>
       </div>
       {list.error && <div className="form-error">{list.error}</div>}
       <DataTable
@@ -166,7 +177,21 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
         totals={totals}
         onOpen={(e) => setEditing(e)}
         onDelete={(e) => void remove(e)}
-        emptyText={list.loading ? 'Loading…' : 'No entries in this period'}
+        loading={list.firstLoad}
+        busy={list.loading && !list.firstLoad}
+        skeletonRows={Math.min(list.pageSize, 12)}
+        emptyText={filters.activeCount ? 'No entries match these filters' : `No ${isSale ? 'sales' : 'purchases'} yet. Press Alt+N to add one.`}
+      />
+      <Pager
+        page={list.page}
+        pageSize={list.pageSize}
+        total={n}
+        loading={list.loading}
+        onPage={list.setPage}
+        onPageSize={list.setPageSize}
+        sort={list.sort}
+        onSort={list.setSort}
+        noun="entries"
       />
       {editing && (
         <TradeEntryForm
