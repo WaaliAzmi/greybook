@@ -96,6 +96,8 @@ export function TradeEntryForm(props: {
   onQualityAdded: (q: Quality) => void
   onClose: () => void
   onSaved: () => void
+  /** a party's type was changed (e.g. a supplier made "Both" to use it on a sale) */
+  onPartyChanged?: () => void
 }): ReactNode {
   const { settings, toast, confirm } = useApp()
   const isSale = props.kind === 'sale'
@@ -205,6 +207,30 @@ export function TradeEntryForm(props: {
     setBusy(true)
     setFormError(null)
     try {
+      // a supplier on a sale (or a customer on a purchase): ask, then make the party "Both"
+      const party = props.parties.find((p) => p.id === input.partyId)
+      const side = isSale ? 'customer' : 'supplier'
+      if (party && party.type !== side && party.type !== 'both' && party.type !== 'investor') {
+        const ok = await confirm({
+          title: `Make ${party.name} a ${side} too?`,
+          message: `${party.name} is set up as a ${party.type}. To use it on this ${noun.toLowerCase()}, it will be changed to "Both" (buys and sells). Its existing entries and balance stay as they are.`,
+          confirmLabel: 'Make Both and save'
+        })
+        if (!ok) return
+        await call('parties.update', {
+          id: party.id,
+          name: party.name,
+          type: 'both',
+          phone: party.phone,
+          address: party.address,
+          ntnGst: party.ntnGst,
+          openingBalancePaisa: party.openingBalancePaisa,
+          openingSide: party.openingSide,
+          isActive: party.isActive
+        })
+        props.onPartyChanged?.()
+        toast(`${party.name} is now "Both"`)
+      }
       if (props.kind === 'purchase' && input.lotNo !== null) {
         const dup = await call('entries.lotInUse', {
           kind: 'purchase',
@@ -258,7 +284,12 @@ export function TradeEntryForm(props: {
             <IntInput ref={lotRef} value={f.lotNo} onChange={(v) => set('lotNo', v)} autoFocus={!!props.entry} />
           </Field>
           <Field label={isSale ? 'Customer' : 'Supplier'} error={errors.partyId} className="span-2">
-            <PartyCombobox parties={props.parties} value={f.partyId} onChange={(id) => set('partyId', id)} />
+            <PartyCombobox
+              parties={props.parties}
+              value={f.partyId}
+              onChange={(id) => set('partyId', id)}
+              side={isSale ? 'customer' : 'supplier'}
+            />
           </Field>
 
           <div className={`field span-3 ${errors.qualityId ? 'has-error' : ''}`}>

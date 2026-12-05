@@ -47,8 +47,10 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   const { from, to, partyId, lot, noLot, qualityId } = filters.applied
   const [editing, setEditing] = useState<TradeEntry | 'new' | null>(null)
 
+  // every party except investors: a supplier can be picked on a sale (and a customer on a purchase);
+  // the form then asks before making that party "Both"
   const parties = useLoader(
-    () => call('parties.list', { usage: isSale ? 'customer' : 'supplier', includeInactive: true }),
+    async () => (await call('parties.list', { includeInactive: true })).filter((p) => p.type !== 'investor'),
     [kind]
   )
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
@@ -142,6 +144,7 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
               onChange={(v) => filters.setDraft({ partyId: v })}
               placeholder="All"
               allowClear
+              side={isSale ? 'customer' : 'supplier'}
             />
           </label>
           <label className="field inline">
@@ -203,6 +206,7 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
           onQualityAdded={addQuality}
           onClose={() => setEditing(null)}
           onSaved={list.reload}
+          onPartyChanged={parties.reload}
         />
       )}
     </div>

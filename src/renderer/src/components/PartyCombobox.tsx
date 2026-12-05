@@ -12,15 +12,19 @@ export const PartyCombobox = forwardRef<
     placeholder?: string
     autoFocus?: boolean
     allowClear?: boolean
+    /** the side this list is for (a sale needs a customer, a purchase a supplier): parties of the other type are marked */
+    side?: 'supplier' | 'customer'
   }
->(function PartyCombobox({ parties, ...rest }, ref) {
+>(function PartyCombobox({ parties, side, ...rest }, ref) {
   return (
     <Combobox
       ref={ref}
       items={parties}
       {...rest}
       tag={(p) =>
-        p.type === 'both' || p.type === 'investor' ? <span className="muted small"> ({p.type})</span> : null
+        p.type === 'both' || p.type === 'investor' || (side && p.type !== side) ? (
+          <span className="muted small"> ({p.type})</span>
+        ) : null
       }
       noMatchText={(t) => `No party matches "${t}". Add it under Parties.`}
     />
