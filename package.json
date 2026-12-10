@@ -1,7 +1,7 @@
 {
   "name": "greybook",
   "productName": "GreyBook",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "Purchases, sales, payments and party ledgers for a grey cloth wholesale business",
   "main": "./out/main/index.js",
   "author": "Wajid Ali (trading as WaaliAzmi)",
