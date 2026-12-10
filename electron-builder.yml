@@ -18,6 +18,9 @@ files:
   - '!cloud/**/*'
   - '!data/**/*'
   - '!scripts/**/*'
+  # local tooling output, never shipped
+  - '!graphify-out/**/*'
+  - '!*.tsbuildinfo'
 # better-sqlite3 ships N-API prebuilt binaries that work in Electron as-is,
 # so there is nothing to recompile. The .node file must live outside the asar.
 npmRebuild: false
