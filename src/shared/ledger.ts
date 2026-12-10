@@ -18,6 +18,8 @@ export interface LedgerTxn {
   date: string
   type: LedgerType
   lotNo: number | null
+  /** the party's lot is paid (purchase) or received (sale) in full; see TradeEntry.paidInFull */
+  lotPaid: boolean
   po: string | null
   quality: string | null
   metersCm: number | null

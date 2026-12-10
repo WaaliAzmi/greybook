@@ -25,6 +25,7 @@ interface EntryRow {
   gst_amount_paisa: number
   amount_inc_gst_paisa: number
   remarks: string | null
+  paid_in_full: number
   created_at: string
   updated_at: string
 }
@@ -51,6 +52,7 @@ export const mapEntry = (r: EntryRow): TradeEntry => ({
   gstAmountPaisa: r.gst_amount_paisa,
   amountIncGstPaisa: r.amount_inc_gst_paisa,
   remarks: r.remarks,
+  paidInFull: r.paid_in_full === 1,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
   investors: []
@@ -63,7 +65,18 @@ export function withInvestors(db: Database.Database, list: TradeEntry[]): TradeE
   return list.map((e) => (map.has(e.id) ? { ...e, investors: map.get(e.id)! } : e))
 }
 
-const SELECT = `SELECT e.*, p.name AS party_name, q.name AS quality_name
+/**
+ * 1 when payments with the entry's party against its lot ('paid' for a purchase, 'received' for a
+ * sale) cover that party's total with GST on the lot; 0 otherwise, and always 0 without a lot.
+ */
+export const PAID_IN_FULL = `(e.lot_no IS NOT NULL AND
+  (SELECT COALESCE(SUM(y.amount_paisa), 0) FROM payments y
+    WHERE y.party_id = e.party_id AND y.against_lot_no = e.lot_no
+      AND y.direction = CASE e.kind WHEN 'purchase' THEN 'paid' ELSE 'received' END)
+  >= (SELECT SUM(t.amount_inc_gst_paisa) FROM trade_entries t
+    WHERE t.party_id = e.party_id AND t.lot_no = e.lot_no AND t.kind = e.kind))`
+
+const SELECT = `SELECT e.*, p.name AS party_name, q.name AS quality_name, ${PAID_IN_FULL} AS paid_in_full
   FROM trade_entries e
   JOIN parties p ON p.id = e.party_id
   LEFT JOIN qualities q ON q.id = e.quality_id`
@@ -82,6 +95,8 @@ function entryWhere(f: EntryFilter): { sql: string; params: Record<string, unkno
   if (f.unfunded) {
     where.push('COALESCE((SELECT SUM(x.share_bp) FROM purchase_investors x WHERE x.entry_id = e.id), 0) < 10000')
   }
+  if (f.paid === 'full') where.push(`${PAID_IN_FULL} = 1`)
+  if (f.paid === 'notFull') where.push(`${PAID_IN_FULL} = 0`)
   return {
     sql: where.join(' AND '),
     params: {

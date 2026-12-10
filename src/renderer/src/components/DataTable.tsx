@@ -5,6 +5,17 @@ export interface DataColumn<T> {
   header: string
   type: ColType
   value: (row: T) => CellValue
+  /** a short label shown beside the value, e.g. "Paid" beside a Lot No. */
+  tag?: (row: T) => string | null
+}
+
+/** "Paid" / "Received" beside a Lot No.: shown only when the lot is paid or received in full. */
+export function PaidTag({ text }: { text: string }): ReactNode {
+  return (
+    <span className={`tag tag-${text === 'Received' ? 'received' : 'paid'}`} title={`${text} in full`}>
+      {text}
+    </span>
+  )
 }
 
 /**
@@ -24,6 +35,10 @@ export function DataTable<T extends { id: number }>(props: {
   busy?: boolean
   /** how many skeleton rows (default 10) */
   skeletonRows?: number
+  /** text of the open button (default "Edit") */
+  openLabel?: string
+  /** a single click opens the row (lists you pick from), not only a double click */
+  openOnClick?: boolean
 }): ReactNode {
   const [focused, setFocused] = useState<number | null>(null)
 
@@ -77,21 +92,26 @@ export function DataTable<T extends { id: number }>(props: {
             <tr
               key={r.id}
               tabIndex={0}
-              className={focused === r.id ? 'focused' : ''}
               onFocus={() => setFocused(r.id)}
-              onDoubleClick={() => props.onOpen?.(r)}
+              className={`${focused === r.id ? 'focused' : ''} ${props.openOnClick ? 'clickable' : ''}`}
+              onClick={props.openOnClick ? () => props.onOpen?.(r) : undefined}
+              onDoubleClick={props.openOnClick ? undefined : () => props.onOpen?.(r)}
               onKeyDown={(e) => onKey(e, r, idx)}
             >
-              {props.columns.map((c, i) => (
-                <td key={i} className={isNumericType(c.type) ? 'num' : ''}>
-                  {formatCell(c.type, c.value(r))}
-                </td>
-              ))}
+              {props.columns.map((c, i) => {
+                const tag = c.tag?.(r)
+                return (
+                  <td key={i} className={isNumericType(c.type) ? 'num' : ''}>
+                    {formatCell(c.type, c.value(r))}
+                    {tag && <PaidTag text={tag} />}
+                  </td>
+                )
+              })}
               {(props.onOpen || props.onDelete) && (
                 <td className="actions-col">
                   {props.onOpen && (
-                    <button className="small" tabIndex={-1} onClick={() => props.onOpen?.(r)}>
-                      Edit
+                    <button className="small" tabIndex={-1} onClick={(e) => (e.stopPropagation(), props.onOpen?.(r))}>
+                      {props.openLabel ?? 'Edit'}
                     </button>
                   )}
                   {props.onDelete && (

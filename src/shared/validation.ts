@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { isIsoDate } from './dates'
-import { DEFAULT_PAGE_SIZE, PAGE_SIZES, type PageQuery, type SortDir } from './types'
+import { DEFAULT_PAGE_SIZE, MAX_PERCENT_BP, PAGE_SIZES, type PageQuery, type SortDir } from './types'
 
 export { isIsoDate }
 
@@ -101,7 +101,7 @@ export const tradeEntrySchema = z
       ctx.addIssue({ code: 'custom', message: 'Investors apply to purchases only', path: ['investors'] })
     }
     if (v.metersCm - v.lShortCm - v.rejectionCm <= 0) {
-      ctx.addIssue({ code: 'custom', message: 'L-Short + Rejection must be less than Meters', path: ['lShortCm'] })
+      ctx.addIssue({ code: 'custom', message: 'Rejection + L-Short must be less than Meters', path: ['lShortCm'] })
     }
     if (v.kind === 'purchase' && v.po !== null) {
       ctx.addIssue({ code: 'custom', message: 'PO applies to sales only', path: ['po'] })
@@ -119,15 +119,43 @@ export const attachInvestmentsSchema = z.object({
     .refine((items) => new Set(items.map((i) => i.entryId)).size === items.length, 'A purchase is listed twice')
 })
 
-export const paymentSchema = z.object({
-  direction: z.enum(['received', 'paid']),
-  date: isoDate,
+export const paymentSchema = z
+  .object({
+    direction: z.enum(['received', 'paid']),
+    date: isoDate,
+    partyId: id,
+    amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
+    mode: z.enum(['cash', 'bank', 'cheque', 'online']),
+    reference: optText(80),
+    againstLotNo: z.number().int().positive().max(2_000_000_000).nullable(),
+    remarks: optText(300),
+    percentBp: z
+      .number({ error: 'Enter a percent' })
+      .int('Percent can have at most 2 decimals')
+      .positive('Percent must be greater than 0')
+      .max(MAX_PERCENT_BP, 'Percent cannot exceed 1000')
+      .nullable()
+      .default(null),
+    againstPaymentId: id.nullable().default(null)
+  })
+  .superRefine((v, ctx) => {
+    if (v.againstLotNo !== null && v.againstPaymentId !== null) {
+      ctx.addIssue({ code: 'custom', message: 'A payment can be against a lot or an investor payment, not both', path: ['againstPaymentId'] })
+    }
+    if (v.percentBp !== null && v.againstLotNo === null && v.againstPaymentId === null) {
+      ctx.addIssue({ code: 'custom', message: 'A percent needs a Lot No. or a received payment to apply to', path: ['percentBp'] })
+    }
+    if (v.againstPaymentId !== null && v.direction !== 'paid') {
+      ctx.addIssue({ code: 'custom', message: 'Only a payment paid can be against a received payment', path: ['againstPaymentId'] })
+    }
+  })
+
+/** Ask for a party's total on a lot (for a payment's Percent field). */
+export const lotTotalSchema = z.object({
   partyId: id,
-  amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
-  mode: z.enum(['cash', 'bank', 'cheque', 'online']),
-  reference: optText(80),
-  againstLotNo: z.number().int().positive().max(2_000_000_000).nullable(),
-  remarks: optText(300)
+  lotNo: z.number().int().positive().max(2_000_000_000),
+  direction: z.enum(['received', 'paid']),
+  excludeId: id.optional()
 })
 
 export const settingsSchema = z.object({

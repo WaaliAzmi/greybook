@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3'
 import { calculateTrade } from '@shared/calc'
 import type {
   InvestorShareInput,
+  LotTotal,
   Party,
   PartyInput,
   PartyType,
@@ -20,6 +21,7 @@ import type { Quality } from '@shared/types'
 import {
   attachInvestmentsSchema,
   firstIssue,
+  lotTotalSchema,
   partySchema,
   paymentSchema,
   qualitySchema,
@@ -264,9 +266,32 @@ function parsePayment(input: PaymentInput): PaymentInput {
   return parsed.data
 }
 
+/** A party's total on a lot and what has been paid against it, for the payment form's Percent field. */
+export function paymentLotTotal(
+  db: Database.Database,
+  input: { partyId: number; lotNo: number; direction: PaymentDirection; excludeId?: number }
+): LotTotal {
+  const parsed = lotTotalSchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  const { partyId, lotNo, direction, excludeId } = parsed.data
+  return payments.lotTotal(db, partyId, lotNo, direction, excludeId)
+}
+
+/** A payment paid to an investor against one of their received payments: check that payment. */
+function checkAgainstPayment(db: Database.Database, p: PaymentInput, party: Party, selfId?: number): void {
+  if (!p.againstPaymentId) return
+  if (party.type !== 'investor') throw new AppError('Only a payment to an investor can be against a received payment.')
+  const base = payments.getPayment(db, p.againstPaymentId)
+  if (!base || base.id === selfId) throw new AppError('Select a received payment from the list.')
+  if (base.direction !== 'received' || base.partyId !== p.partyId) {
+    throw new AppError(`Select a payment received from ${party.name}.`)
+  }
+}
+
 export function createPayment(db: Database.Database, input: PaymentInput, userId: number | null): Payment {
   const p = parsePayment(input)
-  checkPaymentParty(db, p.partyId, p.direction)
+  const party = checkPaymentParty(db, p.partyId, p.direction)
+  checkAgainstPayment(db, p, party)
   return payments.insertPayment(db, p, userId)
 }
 
@@ -275,11 +300,21 @@ export function updatePayment(db: Database.Database, id: number, input: PaymentI
   const existing = payments.getPayment(db, id)
   if (!existing) throw new AppError('Payment not found.')
   if (existing.direction !== p.direction) throw new AppError('Cannot change the payment direction.')
-  checkPaymentParty(db, p.partyId, p.direction, existing.partyId)
+  const party = checkPaymentParty(db, p.partyId, p.direction, existing.partyId)
+  checkAgainstPayment(db, p, party, id)
+  if (existing.direction === 'received' && p.partyId !== existing.partyId && payments.countPaidAgainst(db, id) > 0) {
+    throw new AppError('Payments have been paid against this payment, so its party cannot change.')
+  }
   return payments.updatePayment(db, id, p)
 }
 
 export function deletePayment(db: Database.Database, id: number): void {
   if (!payments.getPayment(db, id)) throw new AppError('Payment not found.')
+  const against = payments.countPaidAgainst(db, id)
+  if (against > 0) {
+    throw new AppError(
+      `${against} payment${against === 1 ? ' has' : 's have'} been paid against this payment. Delete ${against === 1 ? 'it' : 'them'} first.`
+    )
+  }
   payments.deletePayment(db, id)
 }

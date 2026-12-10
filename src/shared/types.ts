@@ -108,9 +108,17 @@ export interface TradeEntry extends Omit<TradeEntryInput, 'investors'> {
   amountExGstPaisa: number
   gstAmountPaisa: number
   amountIncGstPaisa: number
+  /**
+   * Payments with this party against this entry's Lot No. ('paid' for a purchase, 'received' for a
+   * sale) cover the party's total with GST on that lot. Always false without a Lot No.
+   */
+  paidInFull: boolean
   createdAt: string
   updatedAt: string
 }
+
+/** Highest percent a payment can record: 1000% (in basis points). */
+export const MAX_PERCENT_BP = 100000
 
 export interface PaymentInput {
   direction: PaymentDirection
@@ -120,14 +128,36 @@ export interface PaymentInput {
   mode: PaymentMode
   reference: string | null
   againstLotNo: number | null
+  /** the "For" line on investor payments */
   remarks: string | null
+  /**
+   * Optional percent, in basis points: of the party's total for `againstLotNo`, or of the
+   * investor's received payment `againstPaymentId`. Stored as entered; the amount is what counts.
+   */
+  percentBp?: number | null
+  /** Paid to an investor against one of their earlier received payments. */
+  againstPaymentId?: number | null
 }
 
 export interface Payment extends PaymentInput {
   id: number
   partyName: string
+  percentBp: number | null
+  againstPaymentId: number | null
+  /** the received payment this one is against, for showing "10% of Rs 500,000 (10/11/2026)" */
+  againstPayment: { date: string; amountPaisa: number; remarks: string | null } | null
+  /** payments with this party against this lot, in this direction, cover the party's total on it */
+  lotPaidInFull: boolean
   createdAt: string
   updatedAt: string
+}
+
+/** A party's total on one lot, and how much has been paid against it so far. */
+export interface LotTotal {
+  /** the party's purchases (for 'paid') or sales (for 'received') on the lot, with GST */
+  totalPaisa: number
+  /** payments with the party against the lot in that direction, without the one being edited */
+  paidPaisa: number
 }
 
 export interface Settings {
@@ -152,6 +182,8 @@ export interface EntryFilter {
   investorId?: number
   /** purchases whose investors' shares add up to less than 100% */
   unfunded?: boolean
+  /** 'full' = paid (received) in full, see TradeEntry.paidInFull; 'notFull' = everything else */
+  paid?: 'full' | 'notFull'
 }
 
 export interface PaymentFilter {
@@ -160,6 +192,8 @@ export interface PaymentFilter {
   to?: string
   partyId?: number
   mode?: PaymentMode
+  /** part of the remarks ("For") or reference */
+  search?: string
 }
 
 /* ---------- Lists in batches ---------- */
@@ -217,8 +251,9 @@ export interface QualityFilter {
 
 export interface PartyLedgerReport {
   party: Party
-  from: string
-  to: string
+  /** null = no limit on that side */
+  from: string | null
+  to: string | null
   /**
    * Set when filtered to one quality. Rows are then that quality's sales/purchases only:
    * no payments, opening 0, so the balance fields are not an account balance.
@@ -231,8 +266,9 @@ export interface PartyLedgerReport {
 }
 
 export interface PaymentsLedgerReport {
-  from: string
-  to: string
+  /** null = no limit on that side */
+  from: string | null
+  to: string | null
   payments: Payment[]
   byMode: { mode: PaymentMode; receivedPaisa: number; paidPaisa: number }[]
   totalReceivedPaisa: number
@@ -300,6 +336,8 @@ export interface InvestmentRow {
   amountPaisa: number
   /** all investors' shares of this purchase together */
   totalShareBp: number
+  /** the supplier has been paid in full for this purchase's lot */
+  paidInFull: boolean
 }
 
 /**
@@ -309,9 +347,9 @@ export interface InvestmentRow {
  */
 export interface InvestorReport {
   investor: Party
-  /** null = from the beginning */
+  /** null = no limit on that side */
   from: string | null
-  to: string
+  to: string | null
   purchases: InvestmentRow[]
   investedPaisa: number
   payments: Payment[]

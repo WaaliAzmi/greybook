@@ -4,7 +4,7 @@
  */
 import type ExcelJS from 'exceljs'
 import type { ReportDoc, ReportHeader, ReportRow, ReportSection, ColType, CellValue } from './report'
-import { formatCell, isNumericType } from './report'
+import { cellWithTag, formatCell, isNumericType } from './report'
 
 const NUM_FMT: Partial<Record<ColType, string>> = {
   money: '#,##0.00',
@@ -53,7 +53,9 @@ function writeSection(ws: ExcelJS.Worksheet, s: ReportSection, startRow: number,
   const writeRow = (row: ReportRow, bold: boolean): void => {
     s.columns.forEach((col, i) => {
       const c = ws.getCell(r, startCol + i)
-      c.value = cellValue(col.type, row.cells[col.key] ?? null)
+      const tag = row.tags?.[col.key]
+      // a tagged cell ("101 · Paid") goes in as text
+      c.value = tag ? cellWithTag(col.type, row.cells[col.key] ?? null, tag) : cellValue(col.type, row.cells[col.key] ?? null)
       const fmt = NUM_FMT[col.type]
       if (fmt && typeof c.value === 'number') c.numFmt = fmt
       c.border = border
@@ -72,7 +74,7 @@ function writeSection(ws: ExcelJS.Worksheet, s: ReportSection, startRow: number,
 
   // widths: longest formatted value per column
   s.columns.forEach((col, i) => {
-    const values = [col.header, ...s.rows.map((row) => formatCell(col.type, row.cells[col.key] ?? null))]
+    const values = [col.header, ...s.rows.map((row) => cellWithTag(col.type, row.cells[col.key] ?? null, row.tags?.[col.key]))]
     if (s.totals) values.push(formatCell(col.type, s.totals.cells[col.key] ?? null))
     const want = Math.min(48, Math.max(8, ...values.map((v) => v.length + 2)))
     const column = ws.getColumn(startCol + i)

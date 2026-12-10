@@ -17,7 +17,7 @@ import { AppError } from '../errors'
 import { getParty } from '../db/repos/parties'
 import { getQuality } from '../db/repos/qualities'
 import { listEntriesByLot, listEntriesForParty } from '../db/repos/entries'
-import { listPayments, listPaymentsByLot, mapPayment } from '../db/repos/payments'
+import { listPayments, listPaymentsByLot, mapPayment, PAYMENT_SELECT } from '../db/repos/payments'
 import { investmentsOf } from '../db/repos/investments'
 
 function checkRange(from: string, to: string): void {
@@ -37,11 +37,15 @@ export function paymentInfo(p: { mode: string; reference: string | null }): stri
 export function partyLedger(
   db: Database.Database,
   partyId: number,
-  from: string,
-  to: string,
+  fromDate: string | undefined,
+  toDate: string | undefined,
   qualityId?: number
 ): PartyLedgerReport {
-  checkRange(from, to)
+  if (fromDate && toDate) checkRange(fromDate, toDate)
+  else if ((fromDate && !isIsoDate(fromDate)) || (toDate && !isIsoDate(toDate))) throw new AppError('Select a valid date.')
+  // no limits: nothing is dated before / after these, so the opening line is the opening balance
+  const from = fromDate ?? '0000-01-01'
+  const to = toDate ?? '9999-12-31'
   const party = getParty(db, partyId)
   if (!party) throw new AppError('Party not found.')
   let qualityName: string | null = null
@@ -70,10 +74,7 @@ export function partyLedger(
     ? []
     : (
         db
-          .prepare(
-            `SELECT y.*, p.name AS party_name FROM payments y JOIN parties p ON p.id=y.party_id
-             WHERE y.party_id=@id AND y.date BETWEEN @from AND @to`
-          )
+          .prepare(`${PAYMENT_SELECT} WHERE y.party_id=@id AND y.date BETWEEN @from AND @to`)
           .all({ id: partyId, from, to }) as Parameters<typeof mapPayment>[0][]
       ).map(mapPayment)
 
@@ -85,6 +86,7 @@ export function partyLedger(
         date: e.date,
         type: e.kind === 'sale' ? 'Sale' : 'Purchase',
         lotNo: e.lotNo,
+        lotPaid: e.paidInFull,
         po: e.po,
         quality: e.qualityName,
         metersCm: e.metersCm,
@@ -106,6 +108,7 @@ export function partyLedger(
         date: p.date,
         type: 'Payment',
         lotNo: p.againstLotNo,
+        lotPaid: p.lotPaidInFull,
         po: null,
         quality: null,
         metersCm: null,
@@ -123,11 +126,12 @@ export function partyLedger(
   ]
 
   const ledger = buildLedger(openingPaisa, txns)
-  return { party, from, to, qualityName, ...ledger }
+  return { party, from: fromDate ?? null, to: toDate ?? null, qualityName, ...ledger }
 }
 
-export function paymentsLedger(db: Database.Database, f: PaymentFilter & { from: string; to: string }): PaymentsLedgerReport {
-  checkRange(f.from, f.to)
+export function paymentsLedger(db: Database.Database, f: PaymentFilter): PaymentsLedgerReport {
+  if (f.from && f.to) checkRange(f.from, f.to)
+  else if ((f.from && !isIsoDate(f.from)) || (f.to && !isIsoDate(f.to))) throw new AppError('Select a valid date range.')
   const list = listPayments(db, f)
   const byMode = PAYMENT_MODES.map((mode) => ({ mode, receivedPaisa: 0, paidPaisa: 0 }))
   let totalReceivedPaisa = 0
@@ -142,7 +146,7 @@ export function paymentsLedger(db: Database.Database, f: PaymentFilter & { from:
       totalPaidPaisa += p.amountPaisa
     }
   }
-  return { from: f.from, to: f.to, payments: list, byMode, totalReceivedPaisa, totalPaidPaisa }
+  return { from: f.from ?? null, to: f.to ?? null, payments: list, byMode, totalReceivedPaisa, totalPaidPaisa }
 }
 
 /**
@@ -272,10 +276,11 @@ export function investorReport(
   db: Database.Database,
   investorId: number,
   from: string | undefined,
-  to: string
+  toDate: string | undefined
 ): InvestorReport {
-  if (from) checkRange(from, to)
-  else if (!isIsoDate(to)) throw new AppError('Select a valid date.')
+  if (from && toDate) checkRange(from, toDate)
+  else if ((from && !isIsoDate(from)) || (toDate && !isIsoDate(toDate))) throw new AppError('Select a valid date.')
+  const to = toDate ?? '9999-12-31'
   const investor = getParty(db, investorId)
   if (!investor || investor.type !== 'investor') throw new AppError('Select an investor from the list.')
   const start = from ?? null
@@ -294,7 +299,7 @@ export function investorReport(
   return {
     investor,
     from: start,
-    to,
+    to: toDate ?? null,
     purchases,
     investedPaisa: purchases.reduce((n, r) => n + r.amountPaisa, 0),
     payments,

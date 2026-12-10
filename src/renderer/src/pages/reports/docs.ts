@@ -4,6 +4,8 @@ import { formatRs } from '@shared/money'
 import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared/report'
 import {
   PAYMENT_MODE_LABEL,
+  type Payment,
+  type PaymentDirection,
   type InvestorReport,
   type LotReport,
   type OutstandingReport,
@@ -16,6 +18,32 @@ import {
 const range = (from: string, to: string): string => `${formatDate(from)} to ${formatDate(to)}`
 const stampName = (s: string): string => s.replace(/-/g, '')
 const sum = <T>(rows: T[], f: (r: T) => number): number => rows.reduce((n, r) => n + f(r), 0)
+
+/** "Period: …" for an optional date range; null when there's no limit at all. */
+export function periodText(from: string | null | undefined, to: string | null | undefined): string | null {
+  if (from && to) return `Period: ${range(from, to)}`
+  if (from) return `From ${formatDate(from)}`
+  if (to) return `Up to ${formatDate(to)}`
+  return null
+}
+/** The same range for a file name: "20260401-20261210", "to 20261210", or "all". */
+const rangeStamp = (from: string | null | undefined, to: string | null | undefined): string =>
+  from && to ? `${stampName(from)}-${stampName(to)}` : from ? `from ${stampName(from)}` : to ? `to ${stampName(to)}` : 'all'
+
+/** The tag beside a Lot No. when it's paid in full: purchases (and payments paid) "Paid", sales "Received". */
+export const paidTag = (kindOrDirection: TradeKind | PaymentDirection): string =>
+  kindOrDirection === 'purchase' || kindOrDirection === 'paid' ? 'Paid' : 'Received'
+
+/**
+ * Remarks, plus what an investor payment paid was against:
+ * "Profit share · against 10 Dec 2026 received Rs 500,000".
+ */
+export function paymentForText(p: Payment): string | null {
+  if (!p.againstPayment) return p.remarks
+  const a = p.againstPayment
+  const against = `against ${formatDate(a.date)} received ${formatRs(a.amountPaisa)}${a.remarks ? ` (${a.remarks})` : ''}`
+  return p.remarks ? `${p.remarks} · ${against}` : against
+}
 
 /* ---------- Party ledger ---------- */
 
@@ -30,8 +58,8 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
     col('po', 'PO'),
     col('quality', 'Quality'),
     col('meters', 'Meters', 'meters'),
-    col('lshort', 'L-Short', 'meters'),
     col('rej', 'Rejection', 'meters'),
+    col('lshort', 'L-Short', 'meters'),
     col('net', 'Net Meters', 'meters'),
     col('rate', 'Rate', 'money'),
     col('ex', 'Amount w/o GST', 'money'),
@@ -49,6 +77,10 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
     ...(filtered ? [] : [opening]),
     ...r.rows.map(
       (x): ReportRow => ({
+        tags:
+          x.lotPaid && x.lotNo !== null
+            ? { lot: paidTag(x.type === 'Purchase' ? 'purchase' : x.type === 'Sale' ? 'sale' : x.debitPaisa > 0 ? 'paid' : 'received') }
+            : undefined,
         cells: {
           date: x.date,
           type: x.type,
@@ -92,9 +124,9 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
     title: 'Party Ledger',
     subtitle: [
       `${p.name}${p.phone ? ' · ' + p.phone : ''}${p.ntnGst ? ' · NTN/GST ' + p.ntnGst : ''}`,
-      `Period: ${range(r.from, r.to)}`,
+      periodText(r.from, r.to) ?? '',
       ...(filtered ? [`Quality: ${r.qualityName}`] : [])
-    ],
+    ].filter(Boolean),
     landscape: true,
     sections: [{ columns, rows, emptyText: filtered ? 'No sales or purchases of this quality in this period' : undefined }],
     notes: filtered
@@ -102,7 +134,7 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
           'Showing sales and purchases of this quality only. Payments and the opening/closing balance cover all qualities, so they are not shown. Clear the Quality filter to see the full account with balances.'
         ]
       : undefined,
-    fileName: `Ledger ${p.name}${filtered ? ' ' + r.qualityName : ''} ${stampName(r.from)}-${stampName(r.to)}`
+    fileName: `Ledger ${p.name}${filtered ? ' ' + r.qualityName : ''} ${rangeStamp(r.from, r.to)}`
   }
 }
 
@@ -111,8 +143,8 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
 export function registerDoc(
   kind: TradeKind,
   entries: TradeEntry[],
-  from: string,
-  to: string,
+  from: string | null,
+  to: string | null,
   filterText: string[]
 ): ReportDoc {
   const isSale = kind === 'sale'
@@ -123,8 +155,8 @@ export function registerDoc(
     col('party', isSale ? 'Customer' : 'Supplier'),
     col('quality', 'Quality'),
     col('meters', 'Meters', 'meters'),
-    col('lshort', 'L-Short', 'meters'),
     col('rej', 'Rejection', 'meters'),
+    col('lshort', 'L-Short', 'meters'),
     col('net', 'Net Meters', 'meters'),
     col('rate', 'Rate', 'money'),
     col('gstp', 'GST %', 'percent'),
@@ -135,6 +167,7 @@ export function registerDoc(
   ]
   const rows = entries.map(
     (e): ReportRow => ({
+      tags: e.paidInFull ? { lot: paidTag(kind) } : undefined,
       cells: {
         date: e.date,
         lot: e.lotNo,
@@ -157,7 +190,7 @@ export function registerDoc(
   const title = isSale ? 'Sales Register' : 'Purchase Register'
   return {
     title,
-    subtitle: [`Period: ${range(from, to)}`, ...filterText],
+    subtitle: [periodText(from, to) ?? 'All entries', ...filterText],
     landscape: true,
     sections: [
       {
@@ -178,7 +211,7 @@ export function registerDoc(
         }
       }
     ],
-    fileName: `${title} ${stampName(from)}-${stampName(to)}`
+    fileName: `${title} ${rangeStamp(from, to)}`
   }
 }
 
@@ -193,11 +226,13 @@ export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[])
       col('mode', 'Mode'),
       col('ref', 'Reference / Cheque No.'),
       col('lot', 'Against Lot', 'int'),
+      col('pct', '%', 'percent'),
       col('remarks', 'Remarks'),
       col('rcv', 'Received', 'money'),
       col('paid', 'Paid', 'money')
     ],
     rows: r.payments.map((p) => ({
+      tags: p.lotPaidInFull && p.againstLotNo !== null ? { lot: paidTag(p.direction) } : undefined,
       cells: {
         date: p.date,
         dir: p.direction === 'received' ? 'Received' : 'Paid',
@@ -205,7 +240,8 @@ export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[])
         mode: PAYMENT_MODE_LABEL[p.mode],
         ref: p.reference,
         lot: p.againstLotNo,
-        remarks: p.remarks,
+        pct: p.percentBp,
+        remarks: paymentForText(p),
         rcv: p.direction === 'received' ? p.amountPaisa : null,
         paid: p.direction === 'paid' ? p.amountPaisa : null
       }
@@ -230,10 +266,10 @@ export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[])
   }
   return {
     title: 'Payments Ledger',
-    subtitle: [`Period: ${range(r.from, r.to)}`, ...filterText],
+    subtitle: [periodText(r.from, r.to) ?? 'All payments', ...filterText],
     landscape: true,
     sections: [main, byMode],
-    fileName: `Payments Ledger ${stampName(r.from)}-${stampName(r.to)}`
+    fileName: `Payments Ledger ${rangeStamp(r.from, r.to)}`
   }
 }
 
@@ -406,14 +442,15 @@ export function lotDoc(r: LotReport): ReportDoc {
       ...(kind === 'sale' ? [col('po', 'PO')] : []),
       col('quality', 'Quality'),
       col('meters', 'Meters', 'meters'),
-      col('lshort', 'L-Short', 'meters'),
       col('rej', 'Rejection', 'meters'),
+      col('lshort', 'L-Short', 'meters'),
       col('net', 'Net Meters', 'meters'),
       col('rate', 'Rate', 'money'),
       col('ex', 'Amount w/o GST', 'money'),
       col('inc', 'Amount with GST', 'money')
     ],
     rows: entries.map((e) => ({
+      tags: e.paidInFull ? { party: paidTag(kind) } : undefined,
       cells: {
         date: e.date,
         party: e.partyName,
@@ -475,14 +512,17 @@ export function lotDoc(r: LotReport): ReportDoc {
       col('dir', 'Type'),
       col('party', 'Party'),
       col('mode', 'Mode / Ref'),
+      col('pct', '%', 'percent'),
       col('amount', 'Amount', 'money')
     ],
     rows: r.payments.map((p) => ({
+      tags: p.lotPaidInFull ? { party: paidTag(p.direction) } : undefined,
       cells: {
         date: p.date,
         dir: p.direction === 'received' ? 'Received' : 'Paid',
         party: p.partyName,
         mode: p.reference ? `${PAYMENT_MODE_LABEL[p.mode]} / ${p.reference}` : PAYMENT_MODE_LABEL[p.mode],
+        pct: p.percentBp,
         amount: p.amountPaisa
       }
     })),
@@ -522,6 +562,7 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       col('amount', 'Investor Amount', 'money')
     ],
     rows: r.purchases.map((x) => ({
+      tags: x.paidInFull ? { lot: paidTag('purchase') } : undefined,
       cells: {
         date: x.date,
         lot: x.lotNo,
@@ -550,7 +591,7 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       col('date', 'Date', 'date'),
       col('type', 'Type'),
       col('pay', 'Mode / Ref'),
-      col('remarks', 'Remarks'),
+      col('remarks', 'For'),
       col('rcv', 'Capital Received', 'money'),
       col('paid', 'Paid Back', 'money'),
       col('bal', 'Balance', 'balance')
@@ -564,7 +605,7 @@ export function investorDoc(r: InvestorReport): ReportDoc {
             date: p.date,
             type: p.direction === 'received' ? 'Capital received' : 'Paid back',
             pay: p.reference ? `${PAYMENT_MODE_LABEL[p.mode]} / ${p.reference}` : PAYMENT_MODE_LABEL[p.mode],
-            remarks: p.remarks,
+            remarks: paymentForText(p),
             rcv: p.direction === 'received' ? p.amountPaisa : null,
             paid: p.direction === 'paid' ? p.amountPaisa : null,
             bal: balance
@@ -578,7 +619,7 @@ export function investorDoc(r: InvestorReport): ReportDoc {
     title: 'Investor Statement',
     subtitle: [
       `${inv.name}${inv.phone ? ' · ' + inv.phone : ''}`,
-      r.from ? `Period: ${range(r.from, r.to)}` : `Up to ${formatDate(r.to)}`
+      periodText(r.from, r.to) ?? 'All dates'
     ],
     landscape: false,
     sections: [purchases, account],
@@ -586,6 +627,6 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       `Invested in purchases: ${formatRs(r.investedPaisa)} · Balance: ${formatRs(Math.abs(r.closingPaisa))} ${r.closingPaisa < 0 ? 'Cr (we owe the investor)' : r.closingPaisa > 0 ? 'Dr (the investor owes us)' : ''}`,
       'Purchases show what the investor\'s money funded; they do not change the balance. The balance is capital received less what has been paid back, plus the opening balance.'
     ],
-    fileName: `Investor ${inv.name} ${r.from ? stampName(r.from) + '-' : ''}${stampName(r.to)}`
+    fileName: `Investor ${inv.name} ${rangeStamp(r.from, r.to)}`
   }
 }

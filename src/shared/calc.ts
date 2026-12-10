@@ -3,7 +3,7 @@
  * (centimeters, paisa, basis points), so results are exact and rounding
  * happens exactly once per step, to the nearest paisa (half rounds up).
  *
- *   Net Meters        = Meters − L-Short − Rejection
+ *   Net Meters        = Meters − Rejection − L-Short
  *   Total (w/o GST)   = Net Meters × Rate                 → rounded to paisa
  *   GST Amount        = Total (w/o GST) × GST% / 100      → rounded to paisa
  *   Total (with GST)  = Total (w/o GST) + GST Amount

@@ -10,18 +10,24 @@ import { FiltersButton, Pager } from '../../components/ListControls'
 import { useFilters, usePagedList } from '../../hooks/usePagedList'
 import { PartyCombobox } from '../../components/PartyCombobox'
 import { useAltKey } from '../../hooks/useHotkey'
+import { PaidSelect } from '../reports/RegisterPage'
 import { TradeEntryForm } from './TradeEntryForm'
 
 export function tradeColumns(kind: TradeKind): DataColumn<TradeEntry>[] {
   const cols: (DataColumn<TradeEntry> | null)[] = [
     { header: 'Date', type: 'date', value: (e) => e.date },
-    { header: 'Lot No.', type: 'int', value: (e) => e.lotNo },
+    {
+      header: 'Lot No.',
+      type: 'int',
+      value: (e) => e.lotNo,
+      tag: (e) => (e.paidInFull ? (kind === 'sale' ? 'Received' : 'Paid') : null)
+    },
     kind === 'sale' ? { header: 'PO', type: 'text', value: (e) => e.po } : null,
     { header: kind === 'sale' ? 'Customer' : 'Supplier', type: 'text', value: (e) => e.partyName },
     { header: 'Quality', type: 'text', value: (e) => e.qualityName },
     { header: 'Meters', type: 'meters', value: (e) => e.metersCm },
-    { header: 'L-Short', type: 'meters', value: (e) => e.lShortCm },
     { header: 'Rejection', type: 'meters', value: (e) => e.rejectionCm },
+    { header: 'L-Short', type: 'meters', value: (e) => e.lShortCm },
     { header: 'Net Meters', type: 'meters', value: (e) => e.netMetersCm },
     { header: 'Rate', type: 'money', value: (e) => e.ratePaisa },
     { header: 'GST %', type: 'percent', value: (e) => (e.gstApplicable ? e.gstRateBp : null) },
@@ -43,8 +49,8 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   const { toast, confirm } = useApp()
   const isSale = kind === 'sale'
   // all entries from the start by default; filters only if wanted
-  const filters = useFilters({ from: '', to: '', partyId: null as number | null, lot: '', noLot: false, qualityId: null as number | null })
-  const { from, to, partyId, lot, noLot, qualityId } = filters.applied
+  const filters = useFilters({ from: '', to: '', partyId: null as number | null, lot: '', noLot: false, qualityId: null as number | null, paid: '' as '' | 'full' | 'notFull' })
+  const { from, to, partyId, lot, noLot, qualityId, paid } = filters.applied
   const [editing, setEditing] = useState<TradeEntry | 'new' | null>(null)
 
   // every party except investors: a supplier can be picked on a sale (and a customer on a purchase);
@@ -65,7 +71,8 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
     partyId: partyId ?? undefined,
     lotNo: !noLot && lot ? Number(lot) : undefined,
     noLot: noLot || undefined,
-    qualityId: qualityId ?? undefined
+    qualityId: qualityId ?? undefined,
+    paid: paid || undefined
   })
   const addQuality = (q: Quality): void =>
     qualities.setData((list) =>
@@ -106,8 +113,8 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
     ? {
         [idx(isSale ? 'Customer' : 'Supplier')]: `Total of ${n.toLocaleString('en-PK')} entr${n === 1 ? 'y' : 'ies'}`,
         [idx('Meters')]: t.metersCm,
-        [idx('L-Short')]: t.lShortCm,
         [idx('Rejection')]: t.rejectionCm,
+        [idx('L-Short')]: t.lShortCm,
         [idx('Net Meters')]: t.netMetersCm,
         [idx('Total w/o GST')]: t.amountExGstPaisa,
         [idx('GST')]: t.gstAmountPaisa,
@@ -126,7 +133,7 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
   )
 
   return (
-    <div className="page fill">
+    <div className={`page fill tone-${kind}`}>
       <div className="page-head">
         <h1>{isSale ? 'Sales' : 'Purchases'}</h1>
         <button className="primary" onClick={() => setEditing('new')}>
@@ -171,6 +178,7 @@ export function TradeListPage({ kind }: { kind: TradeKind }): ReactNode {
               placeholder="All"
             />
           </label>
+          <PaidSelect kind={kind} value={filters.draft.paid} onChange={(v) => filters.setDraft({ paid: v })} />
         </FiltersButton>
       </div>
       {list.error && <div className="form-error">{list.error}</div>}

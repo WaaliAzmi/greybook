@@ -30,6 +30,14 @@ export interface ReportColumn {
 export interface ReportRow {
   cells: Record<string, CellValue>
   style?: 'bold' | 'muted'
+  /** a short label shown beside a cell, by column key, e.g. { lot: 'Paid' } */
+  tags?: Record<string, string>
+}
+
+/** A cell as plain text, with its tag after it ("101 · Paid"), for Excel. */
+export function cellWithTag(type: ColType, value: CellValue, tag: string | undefined): string {
+  const text = formatCell(type, value)
+  return tag ? (text ? `${text} · ${tag}` : tag) : text
 }
 
 export interface ReportSection {

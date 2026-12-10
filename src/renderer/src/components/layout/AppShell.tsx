@@ -8,6 +8,8 @@ export interface NavItem {
   label: string
   /** shown to admins only */
   admin?: boolean
+  /** a coloured marker: red for purchases, green for sales */
+  tone?: 'purchase' | 'sale'
 }
 
 /** The desktop app's Admin menu; another front end can pass its own. */
@@ -20,8 +22,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Entries',
     items: [
-      { to: '/purchases', label: 'Purchases' },
-      { to: '/sales', label: 'Sales' },
+      { to: '/purchases', label: 'Purchases', tone: 'purchase' },
+      { to: '/sales', label: 'Sales', tone: 'sale' },
       { to: '/payments/received', label: 'Payments Received' },
       { to: '/payments/paid', label: 'Payments Paid' },
       { to: '/parties', label: 'Parties' },
@@ -33,8 +35,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: 'Reports',
     items: [
       { to: '/reports/ledger', label: 'Party Ledger' },
-      { to: '/reports/sales', label: 'Sales Register' },
-      { to: '/reports/purchases', label: 'Purchase Register' },
+      { to: '/reports/sales', label: 'Sales Register', tone: 'sale' },
+      { to: '/reports/purchases', label: 'Purchase Register', tone: 'purchase' },
       { to: '/reports/payments', label: 'Payments Ledger' },
       { to: '/reports/outstanding', label: 'Outstanding Summary' },
       { to: '/reports/lot', label: 'Lot Report' },
@@ -69,7 +71,8 @@ export function AppShell({
               {g.items
                 .filter((i) => !i.admin || user.role === 'admin')
                 .map((i) => (
-                  <NavLink key={i.to} to={i.to} className={({ isActive }) => (isActive ? 'active' : '')}>
+                  <NavLink key={i.to} to={i.to} className={({ isActive }) => [isActive ? 'active' : '', i.tone ? `tone-${i.tone}` : ''].join(' ').trim()}
+                  >
                     {i.label}
                   </NavLink>
                 ))}

@@ -1,50 +1,54 @@
-import { useState, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { today } from '@shared/dates'
 import { call } from '../../api'
 import { useLoader } from '../../context'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { DateInput } from '../../components/inputs'
+import { FiltersButton } from '../../components/ListControls'
+import { useFilters } from '../../hooks/usePagedList'
 import { outstandingDoc } from './docs'
 import { ReportPage } from './ReportPage'
 
+/** Every party's balance as of today; another date, a quality or hiding zero balances behind Filters. */
 export function OutstandingPage(): ReactNode {
-  const [asOf, setAsOf] = useState(today())
-  const [hideZero, setHideZero] = useState(true)
-  const [qualityId, setQualityId] = useState<number | null>(null)
+  const filters = useFilters({ asOf: '', qualityId: null as number | null, hideZero: false })
+  const { asOf, qualityId, hideZero } = filters.applied
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
   return (
     <ReportPage
       title="Outstanding Summary"
       deps={[asOf, hideZero, qualityId]}
       build={async () =>
-        asOf
-          ? outstandingDoc(await call('reports.outstanding', { asOf, qualityId: qualityId ?? undefined }), hideZero)
-          : null
+        outstandingDoc(await call('reports.outstanding', { asOf: asOf || today(), qualityId: qualityId ?? undefined }), hideZero)
       }
       filters={
-        <>
+        <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <label className="field inline">
             <span>As of</span>
-            <DateInput value={asOf} onChange={setAsOf} />
+            <DateInput value={filters.draft.asOf} onChange={(v) => filters.setDraft({ asOf: v })} allowEmpty placeholder="Today" />
           </label>
           <label className="field inline grow">
             <span>Quality</span>
             <QualityCombobox
               qualities={qualities.data ?? []}
-              value={qualityId}
-              onChange={setQualityId}
+              value={filters.draft.qualityId}
+              onChange={(q) => filters.setDraft({ qualityId: q })}
               allowCreate={false}
               placeholder="All"
             />
           </label>
           {/* with a quality only parties billed in it are listed, so this option does not apply */}
-          {qualityId === null && (
+          {filters.draft.qualityId === null && (
             <label className="field inline check">
               <span>Hide zero balances</span>
-              <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={filters.draft.hideZero}
+                onChange={(e) => filters.setDraft({ hideZero: e.target.checked })}
+              />
             </label>
           )}
-        </>
+        </FiltersButton>
       }
     />
   )

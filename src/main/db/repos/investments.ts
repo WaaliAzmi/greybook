@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { shareOf } from '@shared/calc'
+import { PAID_IN_FULL } from './entries'
 import type { InvestmentRow, InvestorShareInput, PurchaseInvestor } from '@shared/types'
 
 /** Investors of each of these purchases (amounts from each purchase's total with GST). */
@@ -79,7 +80,8 @@ export function investmentsOf(db: Database.Database, investorId: number, from: s
     .prepare(
       `SELECT e.id, e.date, e.lot_no, p.name AS supplier_name, q.name AS quality_name, e.net_meters_cm,
               e.amount_inc_gst_paisa, pi.share_bp,
-              (SELECT SUM(share_bp) FROM purchase_investors x WHERE x.entry_id = e.id) AS total_bp
+              (SELECT SUM(share_bp) FROM purchase_investors x WHERE x.entry_id = e.id) AS total_bp,
+              ${PAID_IN_FULL} AS paid_in_full
        FROM purchase_investors pi
        JOIN trade_entries e ON e.id = pi.entry_id
        JOIN parties p ON p.id = e.party_id
@@ -97,6 +99,7 @@ export function investmentsOf(db: Database.Database, investorId: number, from: s
     amount_inc_gst_paisa: number
     share_bp: number
     total_bp: number
+    paid_in_full: number
   }[]
   return rows.map((r) => ({
     entryId: r.id,
@@ -108,6 +111,7 @@ export function investmentsOf(db: Database.Database, investorId: number, from: s
     purchasePaisa: r.amount_inc_gst_paisa,
     shareBp: r.share_bp,
     amountPaisa: shareOf(r.amount_inc_gst_paisa, r.share_bp),
-    totalShareBp: r.total_bp
+    totalShareBp: r.total_bp,
+    paidInFull: r.paid_in_full === 1
   }))
 }

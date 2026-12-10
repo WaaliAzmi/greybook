@@ -103,7 +103,7 @@ describe('records', () => {
     expect(() => pay('received', s, '2026-01-01', 100)).toThrow(/not set up as a customer/)
   })
 
-  it('rejects L-Short + Rejection >= Meters', () => {
+  it('rejects Rejection + L-Short >= Meters', () => {
     const c = party('C', 'customer')
     expect(() => entry('sale', c, '2026-01-01', { lShortCm: 60000, rejectionCm: 40000 })).toThrow(/less than Meters/)
   })

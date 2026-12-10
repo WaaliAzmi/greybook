@@ -7,19 +7,24 @@ function sectionHtml(section: ReportSection): string {
   const head = section.columns
     .map((c) => `<th class="${isNumericType(c.type) ? 'num' : ''}">${esc(c.header)}</th>`)
     .join('')
-  const rowHtml = (cells: Record<string, unknown>, cls: string): string =>
+  const rowHtml = (cells: Record<string, unknown>, cls: string, tags?: Record<string, string>): string =>
     `<tr class="${cls}">` +
     section.columns
       .map((c) => {
         const v = cells[c.key] as string | number | null
-        return `<td class="${isNumericType(c.type) ? 'num' : ''}">${esc(formatCell(c.type, v ?? null))}</td>`
+        const tag = tags?.[c.key]
+        return (
+          `<td class="${isNumericType(c.type) ? 'num' : ''}">${esc(formatCell(c.type, v ?? null))}` +
+          (tag ? ` <span class="tag">${esc(tag)}</span>` : '') +
+          '</td>'
+        )
       })
       .join('') +
     '</tr>'
   const body =
     section.rows.length === 0
       ? `<tr><td class="empty" colspan="${section.columns.length}">${esc(section.emptyText ?? 'No records')}</td></tr>`
-      : section.rows.map((r) => rowHtml(r.cells, r.style ?? '')).join('')
+      : section.rows.map((r) => rowHtml(r.cells, r.style ?? '', r.tags)).join('')
   const foot = section.totals ? `<tfoot>${rowHtml(section.totals.cells, 'bold')}</tfoot>` : ''
   return (
     (section.heading ? `<h3>${esc(section.heading)}</h3>` : '') +
@@ -68,6 +73,7 @@ export function renderReportHtml(doc: ReportDoc, header: ReportHeader, paper: 'A
   tr.bold td { font-weight: 700; background: #f3f3f3; }
   tr.muted td { color: #555; font-style: italic; }
   td.empty { text-align: center; color: #666; padding: 8px; }
+  .tag { display: inline-block; font-size: 0.8em; font-weight: 600; padding: 0 3px; border: 0.5px solid #555; border-radius: 3px; }
   .side { display: flex; gap: 8px; align-items: flex-start; }
   .side > div { flex: 1 1 0; min-width: 0; }
   .notes { margin-top: 6px; color: #333; }

@@ -10,12 +10,13 @@ import { Calc, Form } from '../../components/Form'
 import { DateRange, DecimalInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
+import { InvestorPaymentForm, InvestorPaymentsList } from './InvestorPayments'
 
 type Row = InvestmentRow & { id: number }
 
 const columns: DataColumn<Row>[] = [
   { header: 'Date', type: 'date', value: (r) => r.date },
-  { header: 'Lot No.', type: 'int', value: (r) => r.lotNo },
+  { header: 'Lot No.', type: 'int', value: (r) => r.lotNo, tag: (r) => (r.paidInFull ? 'Paid' : null) },
   { header: 'Supplier', type: 'text', value: (r) => r.supplierName },
   { header: 'Quality', type: 'text', value: (r) => r.qualityName },
   { header: 'Net Meters', type: 'meters', value: (r) => r.netMetersCm },
@@ -27,22 +28,24 @@ const columns: DataColumn<Row>[] = [
 
 /**
  * One investor's purchases: attach purchases (with a share %), change a share, or detach.
- * The investor's money (capital in, returns out) is entered under Payments.
+ * And their money: payments received from them and paid to them (a payment paid can be a percent
+ * of one they paid in).
  */
 export function InvestorsPage(): ReactNode {
   const { toast, confirm } = useApp()
   const [params, setParams] = useSearchParams()
   const investorId = Number(params.get('id')) || null
   const [from, setFrom] = useState('')
-  const [to, setTo] = useState(today())
+  const [to, setTo] = useState('')
   const [attaching, setAttaching] = useState(false)
   const [editing, setEditing] = useState<Row | null>(null)
+  const [paying, setPaying] = useState<'received' | 'paid' | null>(null)
 
   const investors = useLoader(() => call('parties.list', { usage: 'investor', includeInactive: true }), [])
   const report = useLoader(
     () =>
-      investorId && to
-        ? call('reports.investor', { investorId, from: from || undefined, to })
+      investorId
+        ? call('reports.investor', { investorId, from: from || undefined, to: to || undefined })
         : Promise.resolve(null),
     [investorId, from, to]
   )
@@ -75,9 +78,17 @@ export function InvestorsPage(): ReactNode {
     <div className="page">
       <div className="page-head">
         <h1>Investors</h1>
-        <button className="primary" onClick={() => setAttaching(true)} disabled={!investorId || !investor?.isActive}>
-          Attach purchases
-        </button>
+        <span className="head-actions">
+          <button onClick={() => setPaying('received')} disabled={!investor?.isActive}>
+            Payment received from…
+          </button>
+          <button onClick={() => setPaying('paid')} disabled={!investor?.isActive}>
+            Payment paid to…
+          </button>
+          <button className="primary" onClick={() => setAttaching(true)} disabled={!investorId || !investor?.isActive}>
+            Attach purchases
+          </button>
+        </span>
       </div>
       <div className="filters">
         <label className="field inline grow">
@@ -111,11 +122,21 @@ export function InvestorsPage(): ReactNode {
             onDelete={(row) => void detach(row)}
             emptyText={report.loading ? 'Loading…' : 'No purchases attached in this period. Use "Attach purchases", or add the investor on a purchase.'}
           />
-          {!from && <p className="muted small">From blank = from the beginning. Capital received and paid back are entered under Payments.</p>}
+          {!from && <p className="muted small">From blank = from the beginning.</p>}
+          {r && investor && <InvestorPaymentsList investor={investor} payments={r.payments} onChanged={report.reload} />}
         </>
       )}
       {attaching && investorId && (
         <AttachDialog investorId={investorId} onClose={() => setAttaching(false)} onDone={report.reload} />
+      )}
+      {paying && investor && (
+        <InvestorPaymentForm
+          investor={investor}
+          direction={paying}
+          payment={null}
+          onClose={() => setPaying(null)}
+          onSaved={report.reload}
+        />
       )}
       {editing && investorId && (
         <ShareDialog investorId={investorId} row={editing} onClose={() => setEditing(null)} onDone={report.reload} />

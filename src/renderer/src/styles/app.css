@@ -408,3 +408,43 @@ button.primary.busy::after { border-color: rgba(255, 255, 255, 0.45); border-top
   .skel, .table-wrap.busy::before, button.busy::after { animation: none; }
 }
 .report-busy { opacity: 0.6; transition: opacity 0.15s; }
+
+/* ---------- Purchases red, sales green ---------- */
+.tone-purchase { --tone: #b42318; --tone-hover: #912018; --tone-soft: #fdecea; }
+.tone-sale { --tone: #1f7a4d; --tone-hover: #18603d; --tone-soft: #e3f3ea; }
+.page.tone-purchase > .page-head h1,
+.page.tone-sale > .page-head h1 { color: var(--tone); border-left: 4px solid var(--tone); padding-left: 10px; }
+.page.tone-purchase > .page-head button.primary,
+.page.tone-sale > .page-head button.primary,
+.dialog.tone-purchase button.primary,
+.dialog.tone-sale button.primary { background: var(--tone); border-color: var(--tone); }
+.page.tone-purchase > .page-head button.primary:hover:not(:disabled),
+.page.tone-sale > .page-head button.primary:hover:not(:disabled),
+.dialog.tone-purchase button.primary:hover:not(:disabled),
+.dialog.tone-sale button.primary:hover:not(:disabled) { background: var(--tone-hover); }
+.dialog.tone-purchase, .dialog.tone-sale { padding-top: 0; }
+.dialog.tone-purchase .dialog-head,
+.dialog.tone-sale .dialog-head { background: var(--tone); color: #fff; margin: 0 -20px 14px; padding: 10px 20px; }
+.dialog.tone-purchase .dialog-head button.icon,
+.dialog.tone-sale .dialog-head button.icon { color: #fff; }
+.sidebar nav a.tone-purchase::before,
+.sidebar nav a.tone-sale::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+.sidebar nav a.tone-purchase::before { background: #f97066; }
+.sidebar nav a.tone-sale::before { background: #47cd89; }
+.sidebar nav a.tone-purchase.active { border-left-color: #f97066; }
+.sidebar nav a.tone-sale.active { border-left-color: #47cd89; }
+
+/* "Paid" / "Received" beside a Lot No. when it is paid or received in full */
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 10.5px; font-weight: 600; line-height: 16px; vertical-align: 1px; white-space: nowrap; }
+.tag-paid { background: #fdecea; color: #b42318; }
+.tag-received { background: #e3f3ea; color: #1f7a4d; }
+.report td .tag { font-size: 10px; }
+
+/* lists you pick from (Party Ledger, Lot Report, Investor Statement) */
+table.grid tbody tr.clickable { cursor: pointer; }
+table.grid tbody tr.clickable:hover { background: var(--accent-soft); }
+.back-link { align-self: flex-start; margin-bottom: 6px; font-size: 13px; }
+.list-toolbar:empty { display: none; }
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.investor-payments { margin-top: 18px; }
+.investor-payments h2 { margin: 0; font-size: 16px; }

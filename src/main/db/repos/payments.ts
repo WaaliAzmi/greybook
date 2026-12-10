@@ -1,5 +1,15 @@
 import type Database from 'better-sqlite3'
-import type { PageOf, PageQuery, Payment, PaymentDirection, PaymentFilter, PaymentInput, PaymentMode, PaymentTotals } from '@shared/types'
+import type {
+  LotTotal,
+  PageOf,
+  PageQuery,
+  Payment,
+  PaymentDirection,
+  PaymentFilter,
+  PaymentInput,
+  PaymentMode,
+  PaymentTotals
+} from '@shared/types'
 import { cleanPageQuery } from '@shared/validation'
 
 interface PaymentRow {
@@ -13,6 +23,12 @@ interface PaymentRow {
   reference: string | null
   against_lot_no: number | null
   remarks: string | null
+  percent_bp: number | null
+  against_payment_id: number | null
+  ap_date: string | null
+  ap_amount_paisa: number | null
+  ap_remarks: string | null
+  lot_paid_in_full: number
   created_at: string
   updated_at: string
 }
@@ -28,11 +44,41 @@ export const mapPayment = (r: PaymentRow): Payment => ({
   reference: r.reference,
   againstLotNo: r.against_lot_no,
   remarks: r.remarks,
+  percentBp: r.percent_bp ?? null,
+  againstPaymentId: r.against_payment_id ?? null,
+  againstPayment:
+    r.against_payment_id && r.ap_date !== null && r.ap_amount_paisa !== null
+      ? { date: r.ap_date, amountPaisa: r.ap_amount_paisa, remarks: r.ap_remarks }
+      : null,
+  lotPaidInFull: r.lot_paid_in_full === 1,
   createdAt: r.created_at,
   updatedAt: r.updated_at
 })
 
-const SELECT = `SELECT y.*, p.name AS party_name FROM payments y JOIN parties p ON p.id = y.party_id`
+/**
+ * 1 when payments with this payment's party against its lot, in its direction, cover the party's
+ * total with GST on the lot (purchases for 'paid', sales for 'received'). 0 without a lot.
+ */
+const LOT_PAID_IN_FULL = `(y.against_lot_no IS NOT NULL AND
+  COALESCE((SELECT SUM(t.amount_inc_gst_paisa) FROM trade_entries t
+    WHERE t.party_id = y.party_id AND t.lot_no = y.against_lot_no
+      AND t.kind = CASE y.direction WHEN 'paid' THEN 'purchase' ELSE 'sale' END), 0) > 0
+  AND (SELECT SUM(z.amount_paisa) FROM payments z
+    WHERE z.party_id = y.party_id AND z.against_lot_no = y.against_lot_no AND z.direction = y.direction)
+  >= (SELECT SUM(t.amount_inc_gst_paisa) FROM trade_entries t
+    WHERE t.party_id = y.party_id AND t.lot_no = y.against_lot_no
+      AND t.kind = CASE y.direction WHEN 'paid' THEN 'purchase' ELSE 'sale' END))`
+
+/** Every payment query selects this; `ap` is the received payment a paid one is against. */
+export const PAYMENT_SELECT = `SELECT y.*, p.name AS party_name,
+    ap.date AS ap_date, ap.amount_paisa AS ap_amount_paisa, ap.remarks AS ap_remarks,
+    ${LOT_PAID_IN_FULL} AS lot_paid_in_full
+  FROM payments y JOIN parties p ON p.id = y.party_id
+  LEFT JOIN payments ap ON ap.id = y.against_payment_id`
+const SELECT = PAYMENT_SELECT
+
+/** "%" and "_" typed in a search mean themselves */
+const likeParam = (s: string): string => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`
 
 function paymentWhere(f: PaymentFilter): { sql: string; params: Record<string, unknown> } {
   const where: string[] = []
@@ -41,6 +87,9 @@ function paymentWhere(f: PaymentFilter): { sql: string; params: Record<string, u
   if (f.to) where.push('y.date <= @to')
   if (f.partyId) where.push('y.party_id = @partyId')
   if (f.mode) where.push('y.mode = @mode')
+  if (f.search?.trim()) {
+    where.push("(y.remarks LIKE @search ESCAPE '\\' OR y.reference LIKE @search ESCAPE '\\')")
+  }
   return {
     sql: where.length ? 'WHERE ' + where.join(' AND ') : '',
     params: {
@@ -48,7 +97,8 @@ function paymentWhere(f: PaymentFilter): { sql: string; params: Record<string, u
       from: f.from ?? null,
       to: f.to ?? null,
       partyId: f.partyId ?? null,
-      mode: f.mode ?? null
+      mode: f.mode ?? null,
+      search: f.search?.trim() ? likeParam(f.search) : null
     }
   }
 }
@@ -92,14 +142,18 @@ const params = (p: PaymentInput) => ({
   mode: p.mode,
   reference: p.reference,
   againstLotNo: p.againstLotNo,
-  remarks: p.remarks
+  remarks: p.remarks,
+  percentBp: p.percentBp ?? null,
+  againstPaymentId: p.againstPaymentId ?? null
 })
 
 export function insertPayment(db: Database.Database, p: PaymentInput, userId: number | null): Payment {
   const info = db
     .prepare(
-      `INSERT INTO payments (direction, date, party_id, amount_paisa, mode, reference, against_lot_no, remarks, created_by)
-       VALUES (@direction, @date, @partyId, @amountPaisa, @mode, @reference, @againstLotNo, @remarks, @userId)`
+      `INSERT INTO payments (direction, date, party_id, amount_paisa, mode, reference, against_lot_no, remarks,
+         percent_bp, against_payment_id, created_by)
+       VALUES (@direction, @date, @partyId, @amountPaisa, @mode, @reference, @againstLotNo, @remarks,
+         @percentBp, @againstPaymentId, @userId)`
     )
     .run({ ...params(p), userId })
   return getPayment(db, Number(info.lastInsertRowid))!
@@ -108,10 +162,39 @@ export function insertPayment(db: Database.Database, p: PaymentInput, userId: nu
 export function updatePayment(db: Database.Database, id: number, p: PaymentInput): Payment {
   db.prepare(
     `UPDATE payments SET date=@date, party_id=@partyId, amount_paisa=@amountPaisa, mode=@mode, reference=@reference,
-       against_lot_no=@againstLotNo, remarks=@remarks, updated_at=datetime('now','localtime')
+       against_lot_no=@againstLotNo, remarks=@remarks, percent_bp=@percentBp, against_payment_id=@againstPaymentId,
+       updated_at=datetime('now','localtime')
      WHERE id=@id AND direction=@direction`
   ).run({ ...params(p), id })
   return getPayment(db, id)!
+}
+
+/** How many payments are paid against this (received) payment. */
+export function countPaidAgainst(db: Database.Database, id: number): number {
+  return (db.prepare('SELECT COUNT(*) AS n FROM payments WHERE against_payment_id = ?').get(id) as { n: number }).n
+}
+
+/** A party's total on a lot (purchases for 'paid', sales for 'received') and what's been paid against it. */
+export function lotTotal(
+  db: Database.Database,
+  partyId: number,
+  lotNo: number,
+  direction: PaymentDirection,
+  excludeId?: number
+): LotTotal {
+  const r = db
+    .prepare(
+      `SELECT
+         COALESCE((SELECT SUM(amount_inc_gst_paisa) FROM trade_entries
+                   WHERE party_id = @partyId AND lot_no = @lotNo AND kind = @kind), 0) AS total,
+         COALESCE((SELECT SUM(amount_paisa) FROM payments
+                   WHERE party_id = @partyId AND against_lot_no = @lotNo AND direction = @direction AND id <> @excludeId), 0) AS paid`
+    )
+    .get({ partyId, lotNo, direction, kind: direction === 'paid' ? 'purchase' : 'sale', excludeId: excludeId ?? 0 }) as {
+    total: number
+    paid: number
+  }
+  return { totalPaisa: r.total, paidPaisa: r.paid }
 }
 
 export function deletePayment(db: Database.Database, id: number): void {

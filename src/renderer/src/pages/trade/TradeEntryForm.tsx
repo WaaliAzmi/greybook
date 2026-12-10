@@ -165,7 +165,7 @@ export function TradeEntryForm(props: {
     const rejectionCm = optDec(f.rejection)
     if (rejectionCm === null) e.rejection = 'Invalid'
     if (metersCm && lShortCm !== null && rejectionCm !== null && metersCm - lShortCm - rejectionCm <= 0) {
-      e.rejection = 'L-Short + Rejection must be less than Meters'
+      e.lShort = 'Rejection + L-Short must be less than Meters'
     }
     const ratePaisa = parseMoney(f.rate)
     if (ratePaisa === null || ratePaisa <= 0) e.rate = 'Required'
@@ -274,7 +274,7 @@ export function TradeEntryForm(props: {
   const money = (v: number | undefined): string => (calc && calc.hasRate && v !== undefined ? formatAmount(v) : '—')
 
   return (
-    <Modal title={`${props.entry ? 'Edit' : 'New'} ${noun}`} onClose={props.onClose} wide>
+    <Modal title={`${props.entry ? 'Edit' : 'New'} ${noun}`} onClose={props.onClose} wide tone={props.kind}>
       <Form onSubmit={() => void save()} className="entry-form">
         <div className="grid-form">
           <Field label="Date" error={errors.date}>
@@ -311,11 +311,11 @@ export function TradeEntryForm(props: {
           <Field label="Meters" error={errors.meters} className="row-start">
             <DecimalInput value={f.meters} onChange={(v) => set('meters', v)} />
           </Field>
-          <Field label="L-Short (m)" error={errors.lShort}>
-            <DecimalInput value={f.lShort} onChange={(v) => set('lShort', v)} />
-          </Field>
           <Field label="Rejection (m)" error={errors.rejection}>
             <DecimalInput value={f.rejection} onChange={(v) => set('rejection', v)} />
+          </Field>
+          <Field label="L-Short (m)" error={errors.lShort}>
+            <DecimalInput value={f.lShort} onChange={(v) => set('lShort', v)} />
           </Field>
           <Calc label="Net Meters" value={calc ? formatMeters(calc.netMetersCm) : '—'} />
 

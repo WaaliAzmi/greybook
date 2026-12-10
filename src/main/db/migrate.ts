@@ -3,9 +3,10 @@ import m001 from './migrations/001_init.sql?raw'
 import m002 from './migrations/002_qualities.sql?raw'
 import m003 from './migrations/003_seed_qualities.sql?raw'
 import m004 from './migrations/004_investors.sql?raw'
+import m005 from './migrations/005_payment_percent.sql?raw'
 
 /** Ordered list; index + 1 is the schema version (PRAGMA user_version). */
-export const MIGRATIONS: string[] = [m001, m002, m003, m004]
+export const MIGRATIONS: string[] = [m001, m002, m003, m004, m005]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 export function migrate(db: Database.Database): void {

@@ -90,6 +90,7 @@ const handlers: Registry = {
   'payments.create': { access: 'user', run: (i, ctx) => records.createPayment(getDb(), i, uid(ctx)) },
   'payments.update': { access: 'user', run: ({ id, ...p }) => records.updatePayment(getDb(), id, p) },
   'payments.delete': { access: 'user', run: (i) => records.deletePayment(getDb(), i.id) },
+  'payments.lotTotal': { access: 'user', run: (i) => records.paymentLotTotal(getDb(), i) },
 
   'reports.partyLedger': {
     access: 'user',

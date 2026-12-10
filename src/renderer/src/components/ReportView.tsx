@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { formatCell, isNumericType, type ReportDoc, type ReportSection } from '@shared/report'
+import { PaidTag } from './DataTable'
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@shared/types'
 import { Pager } from './ListControls'
 
@@ -51,6 +52,7 @@ function Section({ s }: { s: ReportSection }): ReactNode {
                 {s.columns.map((c) => (
                   <td key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
                     {formatCell(c.type, r.cells[c.key] ?? null)}
+                    {r.tags?.[c.key] && <PaidTag text={r.tags[c.key]!} />}
                   </td>
                 ))}
               </tr>

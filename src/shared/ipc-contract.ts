@@ -6,6 +6,7 @@ import type {
   EntryTotals,
   InvestorReport,
   LotReport,
+  LotTotal,
   OutstandingReport,
   PageOf,
   PageQuery,
@@ -14,6 +15,7 @@ import type {
   PartyInput,
   PartyLedgerReport,
   Payment,
+  PaymentDirection,
   PaymentFilter,
   PaymentInput,
   PaymentsLedgerReport,
@@ -82,12 +84,16 @@ export interface ApiMethods {
   'payments.create': (input: PaymentInput) => Payment
   'payments.update': (input: PaymentInput & { id: number }) => Payment
   'payments.delete': (input: { id: number }) => void
+  /** a party's total on a lot and what has been paid against it (for the Percent field) */
+  'payments.lotTotal': (input: { partyId: number; lotNo: number; direction: PaymentDirection; excludeId?: number }) => LotTotal
 
-  'reports.partyLedger': (input: { partyId: number; from: string; to: string; qualityId?: number }) => PartyLedgerReport
-  'reports.paymentsLedger': (input: PaymentFilter & { from: string; to: string }) => PaymentsLedgerReport
+  /** from omitted = from the beginning */
+  'reports.partyLedger': (input: { partyId: number; from?: string; to?: string; qualityId?: number }) => PartyLedgerReport
+  /** from / to omitted = no limit */
+  'reports.paymentsLedger': (input: PaymentFilter) => PaymentsLedgerReport
   'reports.outstanding': (input: { asOf: string; qualityId?: number }) => OutstandingReport
   'reports.lot': (input: { lotNo: number; qualityId?: number }) => LotReport
-  'reports.investor': (input: { investorId: number; from?: string; to: string }) => InvestorReport
+  'reports.investor': (input: { investorId: number; from?: string; to?: string }) => InvestorReport
 
   'export.xlsx': (input: { doc: ReportDoc }) => string | null
   'export.pdf': (input: { doc: ReportDoc }) => string | null

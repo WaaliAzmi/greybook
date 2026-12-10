@@ -5,8 +5,8 @@ import { ReportToolbar, ReportView } from '../../components/ReportView'
 import { Skeleton } from '../../components/ListControls'
 
 /**
- * Common report layout: filters on top, Print/Excel/PDF on the right, report below.
- * `build` runs whenever `deps` change; return null when filters are incomplete.
+ * Common report layout: the Filters button on top, Print/Excel/PDF on the right, report below.
+ * `build` runs whenever `deps` change; return null when nothing is chosen yet.
  */
 export function ReportPage(props: {
   title: string
@@ -14,6 +14,10 @@ export function ReportPage(props: {
   build: () => Promise<ReportDoc | null>
   deps: unknown[]
   placeholder?: string
+  /** "Back to all parties" and the like, shown above the title */
+  back?: { label: string; onClick: () => void }
+  /** red heading for purchases, green for sales */
+  tone?: 'purchase' | 'sale'
 }): ReactNode {
   const [doc, setDoc] = useState<ReportDoc | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -40,12 +44,17 @@ export function ReportPage(props: {
   }, props.deps)
 
   return (
-    <div className="page">
+    <div className={`page ${props.tone ? `tone-${props.tone}` : ''}`}>
+      {props.back && (
+        <button className="link-button back-link" onClick={props.back.onClick}>
+          ← {props.back.label}
+        </button>
+      )}
       <div className="page-head">
         <h1>{props.title}</h1>
         <ReportToolbar doc={doc} />
       </div>
-      <div className="filters">{props.filters}</div>
+      <div className="list-toolbar">{props.filters}</div>
       {error && <div className="form-error">{error}</div>}
       {doc ? (
         <div className={loading ? 'report-busy' : ''} aria-busy={loading}>

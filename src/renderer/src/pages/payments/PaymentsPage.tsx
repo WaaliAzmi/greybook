@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { today } from '@shared/dates'
-import { formatRs, parseMoney, toEditText } from '@shared/money'
+import { shareOf } from '@shared/calc'
+import { formatRs, parseMoney, parsePercent, toEditText } from '@shared/money'
 import {
   PAYMENT_MODES,
   PAYMENT_MODE_LABEL,
+  MAX_PERCENT_BP,
   type Party,
   type Payment,
   type PaymentDirection,
@@ -11,10 +13,11 @@ import {
   type PaymentMode
 } from '@shared/types'
 import { isIsoDate } from '@shared/dates'
+import { paidTag, paymentForText } from '../reports/docs'
 import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
-import { Field, Form } from '../../components/Form'
+import { Calc, Field, Form } from '../../components/Form'
 import { DateInput, DateRange, DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
@@ -28,16 +31,22 @@ const columns: DataColumn<Payment>[] = [
   { header: 'Amount', type: 'money', value: (p) => p.amountPaisa },
   { header: 'Mode', type: 'text', value: (p) => PAYMENT_MODE_LABEL[p.mode] },
   { header: 'Reference / Cheque No.', type: 'text', value: (p) => p.reference },
-  { header: 'Against Lot', type: 'int', value: (p) => p.againstLotNo },
-  { header: 'Remarks', type: 'text', value: (p) => p.remarks }
+  {
+    header: 'Against Lot',
+    type: 'int',
+    value: (p) => p.againstLotNo,
+    tag: (p) => (p.lotPaidInFull && p.againstLotNo !== null ? paidTag(p.direction) : null)
+  },
+  { header: '%', type: 'percent', value: (p) => p.percentBp },
+  { header: 'Remarks', type: 'text', value: (p) => paymentForText(p) }
 ]
 
 export function PaymentsPage({ direction }: { direction: PaymentDirection }): ReactNode {
   const { toast, confirm } = useApp()
   const received = direction === 'received'
   // all payments from the start by default; filters only if wanted
-  const filters = useFilters({ from: '', to: '', partyId: null as number | null })
-  const { from, to, partyId } = filters.applied
+  const filters = useFilters({ from: '', to: '', partyId: null as number | null, search: '' })
+  const { from, to, partyId, search } = filters.applied
   const [editing, setEditing] = useState<Payment | 'new' | null>(null)
 
   const parties = useLoader(
@@ -49,7 +58,8 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
     direction,
     from: from || undefined,
     to: to || undefined,
-    partyId: partyId ?? undefined
+    partyId: partyId ?? undefined,
+    search: search.trim() || undefined
   })
   useAltKey('n', () => setEditing('new'))
 
@@ -96,6 +106,10 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
               placeholder="All"
               allowClear
             />
+          </label>
+          <label className="field inline grow">
+            <span>Remarks / Ref</span>
+            <input value={filters.draft.search} onChange={(e) => filters.setDraft({ search: e.target.value })} placeholder="Search" />
           </label>
         </FiltersButton>
       </div>
@@ -150,10 +164,45 @@ function PaymentForm(props: {
   const [mode, setMode] = useState<PaymentMode>(p?.mode ?? 'cash')
   const [reference, setReference] = useState(p?.reference ?? '')
   const [lot, setLot] = useState(p?.againstLotNo ? String(p.againstLotNo) : '')
+  const [percent, setPercent] = useState(p?.againstLotNo && p.percentBp ? toEditText(p.percentBp) : '')
+  // which of amount / percent the person typed last: the other one follows it
+  const [lead, setLead] = useState<'amount' | 'percent'>('amount')
   const [remarks, setRemarks] = useState(p?.remarks ?? '')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // the party's total with GST under this lot, and what's already paid / received against it
+  const lotNo = lot ? Number(lot) : null
+  const lotInfo = useLoader(
+    () =>
+      partyId && lotNo
+        ? call('payments.lotTotal', { partyId, lotNo, direction: props.direction, excludeId: p?.id })
+        : Promise.resolve(null),
+    [partyId, lotNo, props.direction, p?.id]
+  )
+  const lotTotal = lotInfo.data?.totalPaisa ?? 0
+  const amountFromPercent = (text: string): void => {
+    const bp = parsePercent(text)
+    if (bp !== null && lotTotal > 0) setAmount(toEditText(shareOf(lotTotal, bp)))
+  }
+  const percentFromAmount = (text: string): void => {
+    const paisa = parseMoney(text)
+    setPercent(paisa !== null && paisa > 0 && lotTotal > 0 ? toEditText(Math.round((paisa * 10000) / lotTotal)) : '')
+  }
+  // a different party or lot: keep whichever was typed and work out the other again
+  // (not when an existing payment first opens: its saved amount and percent stay as they are)
+  const seenTotal = useRef<number | null>(null)
+  useEffect(() => {
+    if (!lotInfo.data) return
+    const first = seenTotal.current === null
+    seenTotal.current = lotInfo.data.totalPaisa
+    if (first && p) return
+    if (lead === 'percent' && percent) amountFromPercent(percent)
+    else if (amount) percentFromAmount(amount)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lotInfo.data])
+  const showPercent = !!lotNo && lotTotal > 0 && !p?.againstPaymentId
 
   const save = async (): Promise<void> => {
     if (busy) return
@@ -163,6 +212,9 @@ function PaymentForm(props: {
     const amountPaisa = parseMoney(amount)
     if (amountPaisa === null || amountPaisa <= 0) e.amount = 'Must be greater than 0'
     if (mode === 'cheque' && !reference.trim()) e.reference = 'Enter the cheque number'
+    const percentBp = showPercent && percent ? parsePercent(percent) : null
+    if (showPercent && percent && (percentBp === null || percentBp <= 0)) e.percent = 'Enter a percent above 0'
+    else if (percentBp !== null && percentBp > MAX_PERCENT_BP) e.percent = 'Percent cannot exceed 1000'
     setErrors(e)
     if (Object.keys(e).length) return
     const input: PaymentInput = {
@@ -172,7 +224,10 @@ function PaymentForm(props: {
       amountPaisa: amountPaisa!,
       mode,
       reference: reference.trim() || null,
-      againstLotNo: lot ? Number(lot) : null,
+      againstLotNo: lotNo,
+      // an investor payment paid against a received one keeps its percent and link (edited on Investors)
+      percentBp: p?.againstPaymentId ? p.percentBp : percentBp,
+      againstPaymentId: p?.againstPaymentId ?? null,
       remarks: remarks.trim() || null
     }
     setBusy(true)
@@ -192,14 +247,21 @@ function PaymentForm(props: {
 
   const title = `${p ? 'Edit' : 'New'} ${props.direction === 'received' ? 'Payment Received' : 'Payment Paid'}`
   return (
-    <Modal title={title} onClose={props.onClose}>
+    <Modal title={title} onClose={props.onClose} tone={props.direction === 'received' ? 'sale' : 'purchase'}>
       <Form onSubmit={() => void save()}>
         <div className="grid-form cols-2">
           <Field label="Date" error={errors.date}>
             <DateInput value={date} onChange={setDate} autoFocus />
           </Field>
           <Field label="Amount (Rs)" error={errors.amount}>
-            <DecimalInput value={amount} onChange={setAmount} />
+            <DecimalInput
+              value={amount}
+              onChange={(v) => {
+                setAmount(v)
+                setLead('amount')
+                if (showPercent) percentFromAmount(v)
+              }}
+            />
           </Field>
           <Field
             label={
@@ -223,8 +285,43 @@ function PaymentForm(props: {
             <input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={80} />
           </Field>
           <Field label="Against Lot No. (optional)">
-            <IntInput value={lot} onChange={setLot} />
+            <IntInput value={lot} onChange={setLot} disabled={!!p?.againstPaymentId} />
           </Field>
+          {lotNo && partyId && lotInfo.data ? (
+            lotInfo.data.totalPaisa > 0 ? (
+              <>
+                <Calc
+                  label={`Lot ${lotNo} total with GST`}
+                  value={
+                    formatRs(lotInfo.data.totalPaisa) +
+                    (lotInfo.data.paidPaisa
+                      ? ` · ${props.direction === 'received' ? 'received' : 'paid'} so far ${formatRs(lotInfo.data.paidPaisa)}`
+                      : '')
+                  }
+                />
+                {showPercent && (
+                  <Field label="Percent of the lot (%)" error={errors.percent}>
+                    <DecimalInput
+                      value={percent}
+                      onChange={(v) => {
+                        setPercent(v)
+                        setLead('percent')
+                        amountFromPercent(v)
+                      }}
+                    />
+                  </Field>
+                )}
+              </>
+            ) : (
+              <Calc
+                label={`Lot ${lotNo}`}
+                value={`No ${props.direction === 'received' ? 'sales to' : 'purchases from'} this party under this lot`}
+              />
+            )
+          ) : null}
+          {p?.againstPayment && (
+            <Calc label="For" value={paymentForText({ ...p, remarks: null }) ?? ''} />
+          )}
           <Field label="Remarks">
             <input value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={300} />
           </Field>
