@@ -23,6 +23,10 @@ export function PickList<T extends { id: number }>(props: {
   keep?: (row: T) => boolean
   totals?: (rows: T[]) => Record<number, CellValue>
   intro?: string
+  /** buttons on the right of the heading (New Purchase, Whole register…) */
+  actions?: ReactNode
+  /** red heading for purchases, green for sales */
+  tone?: 'purchase' | 'sale'
 }): ReactNode {
   const [search, setSearch] = useState('')
   const { keep, text } = props
@@ -32,9 +36,10 @@ export function PickList<T extends { id: number }>(props: {
   }, [props.rows, search, keep, text])
 
   return (
-    <div className="page fill">
+    <div className={`page fill${props.tone ? ` tone-${props.tone}` : ''}`}>
       <div className="page-head">
         <h1>{props.title}</h1>
+        {props.actions && <div className="head-actions">{props.actions}</div>}
       </div>
       {props.intro && <p className="muted">{props.intro}</p>}
       <div className="list-toolbar">

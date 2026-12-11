@@ -6,6 +6,7 @@ import type {
   LotReport,
   OutstandingReport,
   OutstandingRow,
+  PartyActivity,
   PartyLedgerReport,
   PaymentFilter,
   PaymentsLedgerReport,
@@ -203,6 +204,43 @@ export function outstanding(db: Database.Database, asOf: string, qualityId?: num
       }
     })
   }
+}
+
+/** Counts behind the party lists: one row for each party with any purchase, sale or payment. */
+export function partyActivity(db: Database.Database): PartyActivity[] {
+  const rows = db
+    .prepare(
+      `SELECT party_id, SUM(pc) AS pc, SUM(pn) AS pn, SUM(sc) AS sc, SUM(sn) AS sn,
+         SUM(rc) AS rc, MAX(rd) AS rd, SUM(yc) AS yc, MAX(yd) AS yd
+       FROM (
+         SELECT party_id,
+           SUM(CASE WHEN kind='purchase' THEN 1 ELSE 0 END) AS pc,
+           SUM(CASE WHEN kind='purchase' THEN net_meters_cm ELSE 0 END) AS pn,
+           SUM(CASE WHEN kind='sale' THEN 1 ELSE 0 END) AS sc,
+           SUM(CASE WHEN kind='sale' THEN net_meters_cm ELSE 0 END) AS sn,
+           0 AS rc, NULL AS rd, 0 AS yc, NULL AS yd
+         FROM trade_entries GROUP BY party_id
+         UNION ALL
+         SELECT party_id, 0, 0, 0, 0,
+           SUM(CASE WHEN direction='received' THEN 1 ELSE 0 END),
+           MAX(CASE WHEN direction='received' THEN date END),
+           SUM(CASE WHEN direction='paid' THEN 1 ELSE 0 END),
+           MAX(CASE WHEN direction='paid' THEN date END)
+         FROM payments GROUP BY party_id
+       ) GROUP BY party_id ORDER BY party_id`
+    )
+    .all() as { party_id: number; pc: number; pn: number; sc: number; sn: number; rc: number; rd: string | null; yc: number; yd: string | null }[]
+  return rows.map((r) => ({
+    partyId: r.party_id,
+    purchaseCount: r.pc,
+    purchaseNetMetersCm: r.pn,
+    saleCount: r.sc,
+    saleNetMetersCm: r.sn,
+    receivedCount: r.rc,
+    lastReceivedDate: r.rd,
+    paidCount: r.yc,
+    lastPaidDate: r.yd
+  }))
 }
 
 function qualityBilling(db: Database.Database, asOf: string, qualityId: number): QualityBillingRow[] {

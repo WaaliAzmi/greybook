@@ -21,6 +21,8 @@ import { Calc, Field, Form } from '../../components/Form'
 import { DateInput, DateRange, DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
+import { PickList } from '../reports/PickList'
+import { partySearchText, paymentParties, usePartyRows } from '../reports/partyRows'
 import { FiltersButton, Pager } from '../../components/ListControls'
 import { useFilters, usePagedList } from '../../hooks/usePagedList'
 import { useAltKey } from '../../hooks/useHotkey'
@@ -41,27 +43,117 @@ const columns: DataColumn<Payment>[] = [
   { header: 'Remarks', type: 'text', value: (p) => paymentForText(p) }
 ]
 
+/** Payments Received / Paid: the parties first; click one to see and filter its payments. */
 export function PaymentsPage({ direction }: { direction: PaymentDirection }): ReactNode {
-  const { toast, confirm } = useApp()
+  return <PaymentsByParty key={direction} direction={direction} />
+}
+
+function PaymentsByParty({ direction }: { direction: PaymentDirection }): ReactNode {
   const received = direction === 'received'
-  // all payments from the start by default; filters only if wanted
-  const filters = useFilters({ from: '', to: '', partyId: null as number | null, search: '' })
-  const { from, to, partyId, search } = filters.applied
+  const [party, setParty] = useState<{ id: number; name: string } | null>(null)
   const [editing, setEditing] = useState<Payment | 'new' | null>(null)
+  // bumped after each save so whichever list is showing loads again
+  const [saved, setSaved] = useState(0)
 
   const parties = useLoader(
     // investors take part both ways: capital received from them, returns paid to them
     () => call('parties.list', { usage: received ? 'customer' : 'supplier', includeInvestors: true, includeInactive: true }),
     [direction]
   )
+  useAltKey('n', () => setEditing('new'))
+
+  const formParties = (parties.data ?? []).filter(
+    (p) => p.isActive || (editing !== 'new' && editing !== null && editing.partyId === p.id)
+  )
+  const title = received ? 'Payments Received' : 'Payments Paid'
+  const newButton = (
+    <button className="primary" onClick={() => setEditing('new')}>
+      New Payment <kbd>Alt+N</kbd>
+    </button>
+  )
+
+  return (
+    <>
+      {party ? (
+        <PartyPayments
+          key={party.id}
+          direction={direction}
+          title={title}
+          party={party}
+          saved={saved}
+          newButton={newButton}
+          onBack={() => setParty(null)}
+          onEdit={setEditing}
+        />
+      ) : (
+        <PaymentParties direction={direction} title={title} saved={saved} newButton={newButton} onOpen={setParty} />
+      )}
+      {editing && (
+        <PaymentForm
+          direction={direction}
+          payment={editing === 'new' ? null : editing}
+          parties={formParties}
+          defaultPartyId={party?.id}
+          onClose={() => setEditing(null)}
+          onSaved={() => setSaved((n) => n + 1)}
+        />
+      )}
+    </>
+  )
+}
+
+function PaymentParties(props: {
+  direction: PaymentDirection
+  title: string
+  saved: number
+  newButton: ReactNode
+  onOpen: (p: { id: number; name: string }) => void
+}): ReactNode {
+  const view = paymentParties(props.direction)
+  const list = usePartyRows(view.keep, [props.direction, props.saved])
+  return (
+    <PickList
+      title={props.title}
+      actions={props.newButton}
+      rows={list.data}
+      loading={list.loading}
+      error={list.error}
+      columns={view.columns}
+      text={partySearchText}
+      onOpen={(r) => props.onOpen({ id: r.id, name: r.name })}
+      searchPlaceholder="Name or phone"
+      emptyText="No payments yet. Press Alt+N to add one."
+      totals={view.totals}
+    />
+  )
+}
+
+function PartyPayments(props: {
+  direction: PaymentDirection
+  title: string
+  party: { id: number; name: string }
+  saved: number
+  newButton: ReactNode
+  onBack: () => void
+  onEdit: (p: Payment) => void
+}): ReactNode {
+  const { direction } = props
+  const { toast, confirm } = useApp()
+  // all of the party's payments by default; filters only if wanted
+  const filters = useFilters({ from: '', to: '', search: '' })
+  const { from, to, search } = filters.applied
   const list = usePagedList(`payments.${direction}`, (q) => call('payments.page', q), {
     direction,
+    partyId: props.party.id,
     from: from || undefined,
     to: to || undefined,
-    partyId: partyId ?? undefined,
     search: search.trim() || undefined
   })
-  useAltKey('n', () => setEditing('new'))
+  const { reload } = list
+  useEffect(() => {
+    if (props.saved) reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.saved])
 
   const remove = async (p: Payment): Promise<void> => {
     const ok = await confirm({
@@ -80,33 +172,25 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
     }
   }
 
-  const rows = list.rows
   const n = list.data?.total ?? 0
-  const formParties = (parties.data ?? []).filter(
-    (p) => p.isActive || (editing !== 'new' && editing !== null && editing.partyId === p.id)
-  )
+  // every row is this party: no party column
+  const cols = columns.filter((c) => c.header !== 'Party')
+  const idx = (h: string): number => cols.findIndex((c) => c.header === h)
 
   return (
     <div className="page fill">
+      <button className="link-button back-link" onClick={props.onBack}>
+        ← Back to all parties
+      </button>
       <div className="page-head">
-        <h1>{received ? 'Payments Received' : 'Payments Paid'}</h1>
-        <button className="primary" onClick={() => setEditing('new')}>
-          New Payment <kbd>Alt+N</kbd>
-        </button>
+        <h1>
+          {props.title} · {props.party.name}
+        </h1>
+        {props.newButton}
       </div>
       <div className="list-toolbar">
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <DateRange from={filters.draft.from} to={filters.draft.to} onChange={(a, b) => filters.setDraft({ from: a, to: b })} />
-          <label className="field inline grow">
-            <span>Party</span>
-            <PartyCombobox
-              parties={parties.data ?? []}
-              value={filters.draft.partyId}
-              onChange={(v) => filters.setDraft({ partyId: v })}
-              placeholder="All"
-              allowClear
-            />
-          </label>
           <label className="field inline grow">
             <span>Remarks / Ref</span>
             <input value={filters.draft.search} onChange={(e) => filters.setDraft({ search: e.target.value })} placeholder="Search" />
@@ -115,15 +199,19 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
       </div>
       {list.error && <div className="form-error">{list.error}</div>}
       <DataTable
-        columns={columns}
-        rows={rows}
-        totals={list.data ? { 1: `Total of ${n.toLocaleString('en-PK')} payment${n === 1 ? '' : 's'}`, 2: list.data.totals.amountPaisa } : undefined}
-        onOpen={(p) => setEditing(p)}
+        columns={cols}
+        rows={list.rows}
+        totals={
+          list.data
+            ? { [idx('Mode')]: `Total of ${n.toLocaleString('en-PK')} payment${n === 1 ? '' : 's'}`, [idx('Amount')]: list.data.totals.amountPaisa }
+            : undefined
+        }
+        onOpen={props.onEdit}
         onDelete={(p) => void remove(p)}
         loading={list.firstLoad}
         busy={list.loading && !list.firstLoad}
         skeletonRows={Math.min(list.pageSize, 12)}
-        emptyText={filters.activeCount ? 'No payments match these filters' : 'No payments yet. Press Alt+N to add one.'}
+        emptyText={filters.activeCount ? 'No payments match these filters' : 'No payments with this party yet. Press Alt+N to add one.'}
       />
       <Pager
         page={list.page}
@@ -136,15 +224,6 @@ export function PaymentsPage({ direction }: { direction: PaymentDirection }): Re
         onSort={list.setSort}
         noun="payments"
       />
-      {editing && (
-        <PaymentForm
-          direction={direction}
-          payment={editing === 'new' ? null : editing}
-          parties={formParties}
-          onClose={() => setEditing(null)}
-          onSaved={list.reload}
-        />
-      )}
     </div>
   )
 }
@@ -153,13 +232,15 @@ function PaymentForm(props: {
   direction: PaymentDirection
   payment: Payment | null
   parties: Party[]
+  /** a new payment starts with this party (opened from inside that party's list) */
+  defaultPartyId?: number
   onClose: () => void
   onSaved: () => void
 }): ReactNode {
   const { toast } = useApp()
   const p = props.payment
   const [date, setDate] = useState(p?.date ?? today())
-  const [partyId, setPartyId] = useState<number | null>(p?.partyId ?? null)
+  const [partyId, setPartyId] = useState<number | null>(p?.partyId ?? props.defaultPartyId ?? null)
   const [amount, setAmount] = useState(p ? toEditText(p.amountPaisa) : '')
   const [mode, setMode] = useState<PaymentMode>(p?.mode ?? 'cash')
   const [reference, setReference] = useState(p?.reference ?? '')

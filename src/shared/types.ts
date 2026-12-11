@@ -304,6 +304,23 @@ export interface QualityBillingRow {
   purchasesPaisa: number
 }
 
+/**
+ * How many purchases, sales and payments each party has (every date). The party lists on
+ * Purchases, Sales, Payments and the registers show it beside the party's balance.
+ */
+export interface PartyActivity {
+  partyId: number
+  purchaseCount: number
+  purchaseNetMetersCm: number
+  saleCount: number
+  saleNetMetersCm: number
+  receivedCount: number
+  /** null = nothing received yet */
+  lastReceivedDate: string | null
+  paidCount: number
+  lastPaidDate: string | null
+}
+
 export interface OutstandingReport {
   asOf: string
   /** set when filtered to one quality; then `rows` is empty and `qualityRows` holds the billing */

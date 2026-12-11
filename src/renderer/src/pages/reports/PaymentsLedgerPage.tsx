@@ -1,41 +1,69 @@
-import { type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PAYMENT_MODES, PAYMENT_MODE_LABEL, type PaymentDirection, type PaymentMode } from '@shared/types'
 import { call } from '../../api'
-import { useLoader } from '../../context'
 import { DateRange } from '../../components/inputs'
 import { FiltersButton } from '../../components/ListControls'
-import { PartyCombobox } from '../../components/PartyCombobox'
 import { useFilters } from '../../hooks/usePagedList'
 import { paymentsLedgerDoc } from './docs'
+import { ledgerParties, partySearchText, usePartyRows } from './partyRows'
+import { PickList } from './PickList'
 import { ReportPage } from './ReportPage'
 
-/** Every payment from the start; dates and the rest behind Filters. */
+/** null = the list; 'all' = the whole ledger (every party); otherwise one party's payments */
+type Shown = null | 'all' | { id: number; name: string }
+
+/** Payments Ledger: the parties with payments first, or the whole ledger from a button. */
 export function PaymentsLedgerPage(): ReactNode {
+  const [shown, setShown] = useState<Shown>(null)
+  if (shown === null) return <LedgerParties onOpen={setShown} />
+  return <Ledger key={shown === 'all' ? 'all' : shown.id} party={shown === 'all' ? null : shown} onBack={() => setShown(null)} />
+}
+
+function LedgerParties(props: { onOpen: (s: Shown) => void }): ReactNode {
+  const list = usePartyRows(ledgerParties.keep, [])
+  return (
+    <PickList
+      title="Payments Ledger"
+      actions={<button onClick={() => props.onOpen('all')}>Open whole ledger</button>}
+      rows={list.data}
+      loading={list.loading}
+      error={list.error}
+      columns={ledgerParties.columns}
+      text={partySearchText}
+      onOpen={(r) => props.onOpen({ id: r.id, name: r.name })}
+      searchPlaceholder="Name or phone"
+      emptyText="No payments yet"
+      totals={ledgerParties.totals}
+    />
+  )
+}
+
+/** One party's payments, or every party's (party null); dates and the rest behind Filters. */
+function Ledger(props: { party: { id: number; name: string } | null; onBack: () => void }): ReactNode {
+  const { party } = props
   const filters = useFilters({
     from: '',
     to: '',
     direction: '' as '' | PaymentDirection,
     mode: '' as '' | PaymentMode,
-    partyId: null as number | null,
     search: ''
   })
-  const { from, to, direction, mode, partyId, search } = filters.applied
-  const parties = useLoader(() => call('parties.list', { includeInactive: true }), [])
+  const { from, to, direction, mode, search } = filters.applied
 
   return (
     <ReportPage
-      title="Payments Ledger"
-      deps={[from, to, direction, mode, partyId, search]}
+      title={party ? `Payments Ledger · ${party.name}` : 'Payments Ledger · All parties'}
+      back={{ label: 'Back to all parties', onClick: props.onBack }}
+      deps={[party?.id, from, to, direction, mode, search]}
       build={async () => {
         const r = await call('reports.paymentsLedger', {
           from: from || undefined,
           to: to || undefined,
           direction: direction || undefined,
           mode: mode || undefined,
-          partyId: partyId ?? undefined,
+          partyId: party?.id,
           search: search.trim() || undefined
         })
-        const party = parties.data?.find((p) => p.id === partyId)
         const text = [
           direction ? `Showing: ${direction === 'received' ? 'Received only' : 'Paid only'}` : '',
           mode ? `Mode: ${PAYMENT_MODE_LABEL[mode]}` : '',
@@ -68,16 +96,6 @@ export function PaymentsLedgerPage(): ReactNode {
                 </option>
               ))}
             </select>
-          </label>
-          <label className="field inline grow">
-            <span>Party</span>
-            <PartyCombobox
-              parties={parties.data ?? []}
-              value={filters.draft.partyId}
-              onChange={(p) => filters.setDraft({ partyId: p })}
-              placeholder="All"
-              allowClear
-            />
           </label>
           <label className="field inline grow">
             <span>Remarks / Ref</span>

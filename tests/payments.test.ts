@@ -258,3 +258,41 @@ describe('schema 5', () => {
     expect(() => old.exec(`UPDATE payments SET percent_bp = 0`)).toThrow(/CHECK/)
   })
 })
+
+describe('party activity (the party lists)', () => {
+  it('counts each party\'s purchases, sales and payments, with net meters and last payment dates', () => {
+    const s = party('Mill', 'supplier')
+    const b = party('Both Co', 'both')
+    party('Idle', 'customer')
+    entry('purchase', s, 1)
+    entry('purchase', s, 2, { lShortCm: 500 })
+    entry('purchase', b, 3)
+    entry('sale', b, 4, { date: '2026-04-02' })
+    pay('paid', s, 5000, { date: '2026-04-05' })
+    pay('paid', s, 5000, { date: '2026-04-20' })
+    pay('received', b, 7000, { date: '2026-04-11' })
+
+    const rows = reports.partyActivity(db)
+    expect(rows.map((r) => r.partyId)).toEqual([s, b]) // a party with nothing is left out
+    expect(rows[0]).toEqual({
+      partyId: s,
+      purchaseCount: 2,
+      purchaseNetMetersCm: 100000 + 99500,
+      saleCount: 0,
+      saleNetMetersCm: 0,
+      receivedCount: 0,
+      lastReceivedDate: null,
+      paidCount: 2,
+      lastPaidDate: '2026-04-20'
+    })
+    expect(rows[1]).toMatchObject({
+      purchaseCount: 1,
+      saleCount: 1,
+      saleNetMetersCm: 100000,
+      receivedCount: 1,
+      lastReceivedDate: '2026-04-11',
+      paidCount: 0,
+      lastPaidDate: null
+    })
+  })
+})

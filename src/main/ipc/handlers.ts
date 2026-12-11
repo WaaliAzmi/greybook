@@ -98,6 +98,7 @@ const handlers: Registry = {
   },
   'reports.paymentsLedger': { access: 'user', run: (i) => reports.paymentsLedger(getDb(), i) },
   'reports.outstanding': { access: 'user', run: (i) => reports.outstanding(getDb(), i.asOf, i.qualityId) },
+  'reports.partyActivity': { access: 'user', run: () => reports.partyActivity(getDb()) },
   'reports.lot': { access: 'user', run: (i) => reports.lotReport(getDb(), i.lotNo, i.qualityId) },
   'reports.investor': { access: 'user', run: (i) => reports.investorReport(getDb(), i.investorId, i.from, i.to) },
 

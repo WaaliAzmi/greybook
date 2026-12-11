@@ -11,6 +11,7 @@ import type {
   PageOf,
   PageQuery,
   Party,
+  PartyActivity,
   PartyFilter,
   PartyInput,
   PartyLedgerReport,
@@ -92,6 +93,8 @@ export interface ApiMethods {
   /** from / to omitted = no limit */
   'reports.paymentsLedger': (input: PaymentFilter) => PaymentsLedgerReport
   'reports.outstanding': (input: { asOf: string; qualityId?: number }) => OutstandingReport
+  /** every party with any purchase, sale or payment */
+  'reports.partyActivity': (input: void) => PartyActivity[]
   'reports.lot': (input: { lotNo: number; qualityId?: number }) => LotReport
   'reports.investor': (input: { investorId: number; from?: string; to?: string }) => InvestorReport
 

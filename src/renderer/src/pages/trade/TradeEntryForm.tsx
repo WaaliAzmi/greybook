@@ -98,11 +98,13 @@ export function TradeEntryForm(props: {
   onSaved: () => void
   /** a party's type was changed (e.g. a supplier made "Both" to use it on a sale) */
   onPartyChanged?: () => void
+  /** a new entry starts with this party (opened from inside that party's list) */
+  defaultPartyId?: number
 }): ReactNode {
   const { settings, toast, confirm } = useApp()
   const isSale = props.kind === 'sale'
   const noun = isSale ? 'Sale' : 'Purchase'
-  const [f, setF] = useState<FormState>(() => (props.entry ? fromEntry(props.entry) : blank()))
+  const [f, setF] = useState<FormState>(() => (props.entry ? fromEntry(props.entry) : blank({ partyId: props.defaultPartyId ?? null })))
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)

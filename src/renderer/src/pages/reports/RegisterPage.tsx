@@ -1,54 +1,97 @@
-import { type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { TradeKind } from '@shared/types'
 import { call } from '../../api'
 import { useLoader } from '../../context'
 import { DateRange, IntInput } from '../../components/inputs'
 import { FiltersButton } from '../../components/ListControls'
-import { PartyCombobox } from '../../components/PartyCombobox'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { useFilters } from '../../hooks/usePagedList'
 import { registerDoc } from './docs'
+import { partySearchText, tradeParties, usePartyRows } from './partyRows'
+import { PickList } from './PickList'
 import { ReportPage } from './ReportPage'
 
 export function RegisterPage({ kind }: { kind: TradeKind }): ReactNode {
-  return <Register key={kind} kind={kind} />
+  return <RegisterByParty key={kind} kind={kind} />
 }
 
-/** Sales / Purchase Register: every entry from the start; dates and the rest behind Filters. */
-function Register({ kind }: { kind: TradeKind }): ReactNode {
+/** null = the list; 'all' = the whole register (every party); otherwise one party's register */
+type Shown = null | 'all' | { id: number; name: string }
+
+/** Sales / Purchase Register: the customers (suppliers) first, or the whole register from a button. */
+function RegisterByParty({ kind }: { kind: TradeKind }): ReactNode {
+  const [shown, setShown] = useState<Shown>(null)
+  const isSale = kind === 'sale'
+  const title = isSale ? 'Sales Register' : 'Purchase Register'
+  if (shown === null) return <RegisterParties kind={kind} title={title} onOpen={setShown} />
+  return (
+    <Register
+      key={shown === 'all' ? 'all' : shown.id}
+      kind={kind}
+      title={title}
+      party={shown === 'all' ? null : shown}
+      onBack={() => setShown(null)}
+    />
+  )
+}
+
+function RegisterParties(props: { kind: TradeKind; title: string; onOpen: (s: Shown) => void }): ReactNode {
+  const view = tradeParties(props.kind)
+  const list = usePartyRows(view.keep, [props.kind])
+  return (
+    <PickList
+      title={props.title}
+      tone={props.kind}
+      actions={<button onClick={() => props.onOpen('all')}>Open whole register</button>}
+      rows={list.data}
+      loading={list.loading}
+      error={list.error}
+      columns={view.columns}
+      text={partySearchText}
+      onOpen={(r) => props.onOpen({ id: r.id, name: r.name })}
+      searchPlaceholder="Name or phone"
+      emptyText={props.kind === 'sale' ? 'No sales yet' : 'No purchases yet'}
+      totals={view.totals}
+    />
+  )
+}
+
+/** One party's register, or every party's (party null); dates and the rest behind Filters. */
+function Register(props: {
+  kind: TradeKind
+  title: string
+  party: { id: number; name: string } | null
+  onBack: () => void
+}): ReactNode {
+  const { kind, party } = props
   const isSale = kind === 'sale'
   const filters = useFilters({
     from: '',
     to: '',
-    partyId: null as number | null,
     lot: '',
     qualityId: null as number | null,
     paid: '' as '' | 'full' | 'notFull'
   })
-  const { from, to, partyId, lot, qualityId, paid } = filters.applied
-  const parties = useLoader(
-    () => call('parties.list', { usage: isSale ? 'customer' : 'supplier', includeInactive: true }),
-    [kind]
-  )
+  const { from, to, lot, qualityId, paid } = filters.applied
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
   const paidWord = isSale ? 'Received' : 'Paid'
 
   return (
     <ReportPage
-      title={isSale ? 'Sales Register' : 'Purchase Register'}
+      title={party ? `${props.title} · ${party.name}` : `${props.title} · All ${isSale ? 'customers' : 'suppliers'}`}
       tone={kind}
-      deps={[kind, from, to, partyId, lot, qualityId, paid]}
+      back={{ label: `Back to all ${isSale ? 'customers' : 'suppliers'}`, onClick: props.onBack }}
+      deps={[kind, party?.id, from, to, lot, qualityId, paid]}
       build={async () => {
         const entries = await call('entries.list', {
           kind,
           from: from || undefined,
           to: to || undefined,
-          partyId: partyId ?? undefined,
+          partyId: party?.id,
           lotNo: lot ? Number(lot) : undefined,
           qualityId: qualityId ?? undefined,
           paid: paid || undefined
         })
-        const party = parties.data?.find((p) => p.id === partyId)
         const quality = qualities.data?.find((q) => q.id === qualityId)
         const text = [
           party ? `${isSale ? 'Customer' : 'Supplier'}: ${party.name}` : '',
@@ -61,16 +104,6 @@ function Register({ kind }: { kind: TradeKind }): ReactNode {
       filters={
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <DateRange from={filters.draft.from} to={filters.draft.to} onChange={(a, b) => filters.setDraft({ from: a, to: b })} />
-          <label className="field inline grow">
-            <span>{isSale ? 'Customer' : 'Supplier'}</span>
-            <PartyCombobox
-              parties={parties.data ?? []}
-              value={filters.draft.partyId}
-              onChange={(p) => filters.setDraft({ partyId: p })}
-              placeholder="All"
-              allowClear
-            />
-          </label>
           <label className="field inline">
             <span>Lot No.</span>
             <IntInput value={filters.draft.lot} onChange={(v) => filters.setDraft({ lot: v })} placeholder="All" style={{ width: 90 }} />
