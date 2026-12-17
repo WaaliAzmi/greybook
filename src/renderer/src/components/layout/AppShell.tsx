@@ -20,6 +20,10 @@ export const DESKTOP_ADMIN_NAV: NavItem[] = [
 
 const NAV: { group: string; items: NavItem[] }[] = [
   {
+    group: 'Overview',
+    items: [{ to: '/dashboard', label: 'Dashboard' }]
+  },
+  {
     group: 'Entries',
     items: [
       { to: '/purchases', label: 'Purchases', tone: 'purchase' },
@@ -28,6 +32,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/payments/paid', label: 'Payments Paid' },
       { to: '/parties', label: 'Parties' },
       { to: '/investors', label: 'Investors' },
+      { to: '/brokers', label: 'Brokers' },
+      { to: '/expenses', label: 'Expenses' },
       { to: '/qualities', label: 'Qualities' }
     ]
   },
@@ -40,7 +46,18 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/reports/payments', label: 'Payments Ledger' },
       { to: '/reports/outstanding', label: 'Outstanding Summary' },
       { to: '/reports/lot', label: 'Lot Report' },
-      { to: '/reports/investor', label: 'Investor Statement' }
+      { to: '/reports/investor', label: 'Investor Statement' },
+      { to: '/reports/expenses', label: 'Expense Report' }
+    ]
+  },
+  {
+    group: 'Statements',
+    items: [
+      { to: '/statements/profit-loss', label: 'Profit & Loss' },
+      { to: '/statements/balance-sheet', label: 'Balance Sheet' },
+      { to: '/statements/trial-balance', label: 'Trial Balance' },
+      { to: '/statements/cash-book', label: 'Cash & Bank Book' },
+      { to: '/statements/gst', label: 'GST Summary' }
     ]
   }
 ]

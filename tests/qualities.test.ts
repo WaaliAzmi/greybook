@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { partyInput } from './partyInput'
 import { configure, migrate, MIGRATIONS, SCHEMA_VERSION } from '../src/main/db/migrate'
 import * as records from '../src/main/services/records'
 import * as reports from '../src/main/services/reports'
@@ -39,16 +40,7 @@ beforeEach(() => {
   configure(db)
   migrate(db)
   db.exec("DELETE FROM qualities") // these tests start from an empty list; the starter list is tested below
-  customer = records.createParty(db, {
-    name: 'Shop',
-    type: 'customer',
-    phone: null,
-    address: null,
-    ntnGst: null,
-    openingBalancePaisa: 0,
-    openingSide: 'Dr',
-    isActive: true
-  }).id
+  customer = records.createParty(db, partyInput('Shop', 'customer')).id
 })
 
 describe('saving qualities', () => {
@@ -139,7 +131,7 @@ describe('qualities on entries', () => {
 
 describe('party ledger quality filter', () => {
   it('lists only that quality, without payments or opening balance; unfiltered ledger is unchanged', () => {
-    db.prepare('UPDATE parties SET opening_balance_paisa = 50000 WHERE id = ?').run(customer)
+    db.prepare("INSERT INTO party_openings (party_id, account, amount_paisa, side) VALUES (?, 'customer', 50000, 'Dr')").run(customer)
     const a = records.createQuality(db, { name: Q1 })
     const b = records.createQuality(db, { name: 'Lawn 60x60' })
     sale({ qualityId: a.id, date: '2026-01-05' }) // Rs 100,000
@@ -202,16 +194,7 @@ describe('lot report quality filter', () => {
   it('narrows purchases and sales of a lot to one quality; payments stay lot-wide', () => {
     const a = records.createQuality(db, { name: Q1 })
     const b = records.createQuality(db, { name: 'Lawn 60x60' })
-    const mill = records.createParty(db, {
-      name: 'Mill',
-      type: 'supplier',
-      phone: null,
-      address: null,
-      ntnGst: null,
-      openingBalancePaisa: 0,
-      openingSide: 'Cr',
-      isActive: true
-    }).id
+    const mill = records.createParty(db, partyInput('Mill', 'supplier')).id
     records.createEntry(db, { kind: 'purchase', date: '2026-01-01', lotNo: 300, po: null, partyId: mill, qualityId: a.id,
       metersCm: 100000, lShortCm: 0, rejectionCm: 0, ratePaisa: 10000, gstApplicable: false, gstRateBp: 0, remarks: null }, null)
     sale({ lotNo: 300, qualityId: a.id })
@@ -274,10 +257,7 @@ describe('starter qualities (from data/Grey_Cloth_Qualities.xlsx)', () => {
   it('starter qualities can be used on entries straight away', () => {
     const d = fresh()
     const q = listQualities(d).find((x) => x.name === '40x40 / 133x72, 48" CVC 1/1 Auto Jet')!
-    const shop = records.createParty(d, {
-      name: 'Shop', type: 'customer', phone: null, address: null, ntnGst: null,
-      openingBalancePaisa: 0, openingSide: 'Dr', isActive: true
-    }).id
+    const shop = records.createParty(d, partyInput('Shop', 'customer')).id
     const e = records.createEntry(d, {
       kind: 'sale', date: '2026-01-10', lotNo: 1, po: null, partyId: shop, qualityId: q.id,
       metersCm: 1000, lShortCm: 0, rejectionCm: 0, ratePaisa: 100, gstApplicable: false, gstRateBp: 0, remarks: null

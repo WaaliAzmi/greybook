@@ -1,4 +1,4 @@
-import type { PaymentDirection, Side, TradeKind } from './types'
+import type { AccountAmounts, Openings, OutstandingRow, PartyType, PaymentDirection, Side, TradeKind } from './types'
 
 /**
  * Party ledger, from the business's point of view:
@@ -6,14 +6,15 @@ import type { PaymentDirection, Side, TradeKind } from './types'
  *   Purchase          → Credit (we owe the supplier)
  *   Payment received  → Credit
  *   Payment paid      → Debit
+ *   Profit owed       → Credit (investors: adds to what we owe them)
  * Running balance = opening + Σ debit − Σ credit.  Positive = Dr, negative = Cr.
  */
 
-export type LedgerType = 'Sale' | 'Purchase' | 'Payment'
+export type LedgerType = 'Sale' | 'Purchase' | 'Payment' | 'Profit owed'
 
 export interface LedgerTxn {
-  /** 'trade' rows sort before 'payment' rows on the same date */
-  source: 'trade' | 'payment'
+  /** on the same date: sales/purchases, then profit owed, then payments */
+  source: 'trade' | 'profit' | 'payment'
   id: number
   date: string
   type: LedgerType
@@ -75,10 +76,12 @@ export function paymentDebitCredit(direction: PaymentDirection, amountPaisa: num
     : { debitPaisa: 0, creditPaisa: amountPaisa }
 }
 
-/** Order: date, then sales/purchases before payments, then entry order. */
+const SOURCE_ORDER: Record<LedgerTxn['source'], number> = { trade: 0, profit: 1, payment: 2 }
+
+/** Order: date, then sales/purchases, profit owed, payments, then entry order. */
 export function compareLedgerTxns(a: LedgerTxn, b: LedgerTxn): number {
   if (a.date !== b.date) return a.date < b.date ? -1 : 1
-  if (a.source !== b.source) return a.source === 'trade' ? -1 : 1
+  if (a.source !== b.source) return SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source]
   return a.id - b.id
 }
 
@@ -114,4 +117,68 @@ export function buildLedger(openingPaisa: number, txns: LedgerTxn[]): LedgerResu
     return { ...t, balancePaisa: balance }
   })
   return { openingPaisa, rows, totals, closingPaisa: balance }
+}
+
+/** A party's totals up to a date, as both backends fetch them for the Outstanding Summary. */
+export interface PartyTotals {
+  partyId: number
+  name: string
+  types: PartyType[]
+  phone: string | null
+  openings: Openings
+  salesPaisa: number
+  purchasesPaisa: number
+  /** trade payments */
+  receivedPaisa: number
+  paidPaisa: number
+  investorReceivedPaisa: number
+  investorPaidPaisa: number
+  profitOwedPaisa: number
+  investedPaisa: number
+  brokerPaidPaisa: number
+}
+
+/**
+ * Each account's balance (+ Dr, − Cr):
+ *   supplier: opening − purchases + paid to them (trade)
+ *   customer: opening + sales − received from them (trade)
+ *   investor: opening + paid to them − received from them − profit owed to them
+ * A broker's payments are brokerage (an expense), so a broker has no balance.
+ */
+export function outstandingRow(t: PartyTotals): OutstandingRow {
+  const o = (a: keyof AccountAmounts): number => {
+    const x = t.openings[a]
+    return x ? signedOpening(x.amountPaisa, x.side) : 0
+  }
+  const openings: AccountAmounts = { supplier: o('supplier'), customer: o('customer'), investor: o('investor') }
+  const balances: AccountAmounts = {
+    supplier: openings.supplier - t.purchasesPaisa + t.paidPaisa,
+    customer: openings.customer + t.salesPaisa - t.receivedPaisa,
+    investor: openings.investor + t.investorPaidPaisa - t.investorReceivedPaisa - t.profitOwedPaisa
+  }
+  return {
+    partyId: t.partyId,
+    name: t.name,
+    types: t.types,
+    phone: t.phone,
+    openings,
+    openingPaisa: openings.supplier + openings.customer + openings.investor,
+    salesPaisa: t.salesPaisa,
+    purchasesPaisa: t.purchasesPaisa,
+    receivedPaisa: t.receivedPaisa,
+    paidPaisa: t.paidPaisa,
+    investorReceivedPaisa: t.investorReceivedPaisa,
+    profitOwedPaisa: t.profitOwedPaisa,
+    investorPaidPaisa: t.investorPaidPaisa,
+    investedPaisa: t.investedPaisa,
+    brokerPaidPaisa: t.brokerPaidPaisa,
+    balances,
+    balancePaisa: balances.supplier + balances.customer + balances.investor
+  }
+}
+
+/** The signed opening of one account (0 when the party has none). */
+export function openingOf(openings: Openings, account: keyof AccountAmounts): number {
+  const x = openings[account]
+  return x ? signedOpening(x.amountPaisa, x.side) : 0
 }

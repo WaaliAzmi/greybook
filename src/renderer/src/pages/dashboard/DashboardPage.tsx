@@ -1,0 +1,236 @@
+/**
+ * Home page: this month's and this financial year's profit, what is owed each way, cash and bank,
+ * GST, and unsold stock, all as of one date (today unless another is picked). Every figure is the
+ * same as on its full report, which each section links to.
+ */
+import { useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { formatLongDate, today } from '@shared/dates'
+import { formatAmount, formatMeters, formatRs } from '@shared/money'
+import type { DashboardParty, DashboardReport, ProfitLossReport } from '@shared/types'
+import { call } from '../../api'
+import { useApp, useLoader } from '../../context'
+import { DateInput } from '../../components/inputs'
+import { Skeleton } from '../../components/ListControls'
+
+export function DashboardPage(): ReactNode {
+  const { settings } = useApp()
+  const [asOf, setAsOf] = useState(today())
+  const report = useLoader(() => call('reports.dashboard', { asOf: asOf || today() }), [asOf])
+  const d = report.data
+
+  return (
+    <div className="page dashboard">
+      <div className="page-head">
+        <h1>Dashboard</h1>
+        <label className="field inline">
+          <span>As of</span>
+          <DateInput value={asOf} onChange={(v) => setAsOf(v || today())} />
+        </label>
+      </div>
+      {settings.businessName && <p className="muted dash-sub">{settings.businessName}</p>}
+      {report.error && <div className="form-error">{report.error}</div>}
+      {!d ? (
+        !report.error && (
+          <div className="card" aria-busy="true">
+            <Skeleton lines={12} />
+          </div>
+        )
+      ) : (
+        <div className={report.loading ? 'report-busy' : ''} aria-busy={report.loading}>
+          <ProfitSection d={d} />
+          <BalanceSection d={d} />
+          <StockSection d={d} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SectionHead(props: { title: string; link: string; to: string }): ReactNode {
+  const navigate = useNavigate()
+  return (
+    <div className="dash-head">
+      <h2>{props.title}</h2>
+      <button className="link-button" onClick={() => navigate(props.to)}>
+        {props.link} →
+      </button>
+    </div>
+  )
+}
+
+/* ---------- Profit & Loss ---------- */
+
+function ProfitSection({ d }: { d: DashboardReport }): ReactNode {
+  return (
+    <section className="dash-section">
+      <SectionHead title="Profit & Loss" link="Profit & Loss Statement" to="/statements/profit-loss" />
+      <div className="dash-grid cols-2">
+        <ProfitCard title="This month" pl={d.month} />
+        <ProfitCard title="This financial year" pl={d.year} />
+      </div>
+    </section>
+  )
+}
+
+function ProfitCard({ title, pl }: { title: string; pl: ProfitLossReport }): ReactNode {
+  const expenses = pl.expensesPaisa + pl.brokeragePaisa + pl.investorProfitPaisa
+  const net = pl.netProfitPaisa
+  return (
+    <div className="card dash-card">
+      <div className="dash-card-head">
+        <b>{title}</b>
+        <span className="muted small">
+          {pl.from ? formatLongDate(pl.from) : 'Start'} to {pl.to ? formatLongDate(pl.to) : 'today'}
+        </span>
+      </div>
+      <table className="dash-lines">
+        <tbody>
+          <tr>
+            <td>Sales (without GST)</td>
+            <td className="num">{formatAmount(pl.salesPaisa)}</td>
+          </tr>
+          <tr>
+            <td>Cost of sales</td>
+            <td className="num">{formatAmount(-pl.costOfSalesPaisa)}</td>
+          </tr>
+          <tr className="sub">
+            <td>Gross profit</td>
+            <td className="num">{formatAmount(pl.grossProfitPaisa)}</td>
+          </tr>
+          <tr>
+            <td title="Expenses, brokerage and investors' profit">Expenses, brokerage &amp; investors&apos; profit</td>
+            <td className="num">{formatAmount(-expenses)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className={`dash-net ${net < 0 ? 'loss' : 'profit'}`}>
+        <span>{net < 0 ? 'Net loss' : 'Net profit'}</span>
+        <strong>{formatRs(Math.abs(net))}</strong>
+      </div>
+    </div>
+  )
+}
+
+/* ---------- Balances ---------- */
+
+function Tile(props: { label: string; value: string; note?: string; tone?: 'in' | 'out' | 'warn' }): ReactNode {
+  return (
+    <div className={`card dash-tile ${props.tone ?? ''}`}>
+      <span className="muted small">{props.label}</span>
+      <strong>{props.value}</strong>
+      {props.note && <span className="muted small">{props.note}</span>}
+    </div>
+  )
+}
+
+function BalanceSection({ d }: { d: DashboardReport }): ReactNode {
+  const gst = d.gstNetPaisa
+  return (
+    <section className="dash-section">
+      <SectionHead title="Balances" link="Outstanding Summary" to="/reports/outstanding" />
+      <div className="dash-grid cols-3">
+        <Tile label="Customers owe us" value={formatRs(d.receivablePaisa)} tone="in" />
+        <Tile label="We owe suppliers" value={formatRs(d.payablePaisa)} tone="out" />
+        <Tile label="We owe investors" value={formatRs(d.investorsPaisa)} note="Capital and profit owed" tone="out" />
+        <Tile
+          label="Cash in hand"
+          value={formatRs(d.cashPaisa)}
+          note={d.cashPaisa < 0 ? 'More paid out in cash than recorded in. Check the opening cash in Settings.' : undefined}
+          tone={d.cashPaisa < 0 ? 'warn' : undefined}
+        />
+        <Tile label="Bank" value={formatRs(d.bankPaisa)} note="Bank, cheque and online payments" tone={d.bankPaisa < 0 ? 'warn' : undefined} />
+        <Tile
+          label={gst > 0 ? 'GST payable' : gst < 0 ? 'GST recoverable' : 'GST'}
+          value={formatRs(Math.abs(gst))}
+          note="GST on sales less GST on purchases"
+          tone={gst > 0 ? 'out' : gst < 0 ? 'in' : undefined}
+        />
+      </div>
+      <div className="dash-grid cols-3">
+        <TopList title="Customers who owe us most" rows={d.topReceivable} empty="No customer owes us anything." />
+        <TopList title="Suppliers we owe most" rows={d.topPayable} empty="We owe no supplier anything." />
+        <TopList title="Investors we owe most" rows={d.topInvestors} empty="We owe no investor anything." investors />
+      </div>
+    </section>
+  )
+}
+
+function TopList(props: { title: string; rows: DashboardParty[]; empty: string; investors?: boolean }): ReactNode {
+  const navigate = useNavigate()
+  return (
+    <div className="card dash-card">
+      <div className="dash-card-head">
+        <b>{props.title}</b>
+      </div>
+      {props.rows.length === 0 ? (
+        <p className="muted small">{props.empty}</p>
+      ) : (
+        <table className="dash-lines">
+          <tbody>
+            {props.rows.map((r) => (
+              <tr key={r.partyId}>
+                <td>
+                  {props.investors ? (
+                    <button className="link-button" onClick={() => navigate(`/investors?id=${r.partyId}`)}>
+                      {r.name}
+                    </button>
+                  ) : (
+                    r.name
+                  )}
+                </td>
+                <td className="num">{formatAmount(r.amountPaisa)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/* ---------- Stock ---------- */
+
+function StockSection({ d }: { d: DashboardReport }): ReactNode {
+  return (
+    <section className="dash-section">
+      <SectionHead title="Stock" link="Balance Sheet (stock by lot)" to="/statements/balance-sheet" />
+      <div className="dash-grid cols-stock">
+        <div className="dash-stack">
+          <Tile label="Unsold cloth" value={`${formatMeters(d.stockCm)} m`} />
+          <Tile label="Value at cost (without GST)" value={formatRs(d.stockPaisa)} />
+        </div>
+        <div className="card dash-card">
+          <div className="dash-card-head">
+            <b>By quality</b>
+            <span className="muted small">Each lot at its purchase cost</span>
+          </div>
+          {d.stockByQuality.length === 0 ? (
+            <p className="muted small">No unsold cloth. Stock counts purchases with a Lot No., less what was sold from each lot.</p>
+          ) : (
+            <table className="dash-lines">
+              <thead>
+                <tr>
+                  <th>Quality</th>
+                  <th className="num">Meters</th>
+                  <th className="num">Value</th>
+                  <th className="num">Share</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.stockByQuality.map((q) => (
+                  <tr key={q.quality}>
+                    <td>{q.quality}</td>
+                    <td className="num">{formatMeters(q.remainingCm)}</td>
+                    <td className="num">{formatAmount(q.valuePaisa)}</td>
+                    <td className="num">{d.stockPaisa > 0 ? `${((q.valuePaisa / d.stockPaisa) * 100).toFixed(1)}%` : '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}

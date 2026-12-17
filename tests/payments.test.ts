@@ -4,27 +4,19 @@
  */
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { accountFor, partyInput, type TestType } from './partyInput'
 import { configure, migrate, MIGRATIONS, SCHEMA_VERSION } from '../src/main/db/migrate'
 import * as records from '../src/main/services/records'
 import * as reports from '../src/main/services/reports'
 import { getEntry, listEntries, listEntriesPage } from '../src/main/db/repos/entries'
 import { listPayments } from '../src/main/db/repos/payments'
-import type { PartyInput, PaymentInput, TradeEntryInput } from '@shared/types'
+import type { PaymentInput, TradeEntryInput } from '@shared/types'
 
 let db: Database.Database
 let quality: number
 
-const party = (name: string, type: PartyInput['type']): number =>
-  records.createParty(db, {
-    name,
-    type,
-    phone: null,
-    address: null,
-    ntnGst: null,
-    openingBalancePaisa: 0,
-    openingSide: 'Dr',
-    isActive: true
-  }).id
+const party = (name: string, type: TestType): number =>
+  records.createParty(db, partyInput(name, type)).id
 
 /** 1000 m at Rs 100 = Rs 100,000 (no GST unless asked) */
 const entry = (kind: 'sale' | 'purchase', partyId: number, lotNo: number | null, over: Partial<TradeEntryInput> = {}) =>
@@ -54,6 +46,7 @@ const pay = (direction: 'received' | 'paid', partyId: number, amountPaisa: numbe
     db,
     {
       direction,
+      account: accountFor(db, partyId),
       date: '2026-04-10',
       partyId,
       amountPaisa,
@@ -207,7 +200,7 @@ describe('investor payments', () => {
     const j = party('Investor B', 'investor')
     const capital = pay('received', i, 1000)
     const back = pay('paid', i, 100, { againstPaymentId: capital.id, percentBp: 1000 })
-    expect(() => records.deletePayment(db, capital.id)).toThrow(/paid against this payment/)
+    expect(() => records.deletePayment(db, capital.id)).toThrow(/for this payment/)
     expect(() => records.updatePayment(db, capital.id, { ...capital, partyId: j })).toThrow(/party cannot change/)
     records.deletePayment(db, back.id)
     records.deletePayment(db, capital.id)
@@ -252,7 +245,7 @@ describe('schema 5', () => {
     old.exec(`INSERT INTO payments (direction, date, party_id, amount_paisa, mode) VALUES ('received', '2026-01-01', 1, 100, 'cash')`)
     migrate(old)
     expect(old.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(5)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(5)
     const [p] = listPayments(old, {})
     expect(p).toMatchObject({ amountPaisa: 100, percentBp: null, againstPaymentId: null, againstPayment: null })
     expect(() => old.exec(`UPDATE payments SET percent_bp = 0`)).toThrow(/CHECK/)
@@ -283,7 +276,14 @@ describe('party activity (the party lists)', () => {
       receivedCount: 0,
       lastReceivedDate: null,
       paidCount: 2,
-      lastPaidDate: '2026-04-20'
+      lastPaidDate: '2026-04-20',
+      investorPaymentCount: 0,
+      profitCount: 0,
+      investmentCount: 0,
+      brokerPaidCount: 0,
+      lastBrokerPaidDate: null,
+      allPaymentCount: 2,
+      lastPaymentDate: '2026-04-20'
     })
     expect(rows[1]).toMatchObject({
       purchaseCount: 1,

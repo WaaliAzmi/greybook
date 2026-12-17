@@ -1,16 +1,25 @@
 import { copyFileSync, existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { app, BrowserWindow, dialog } from 'electron'
 import Database from 'better-sqlite3'
 import type { BackupResult } from '@shared/types'
-import { toIsoDate } from '@shared/dates'
+import { formatLongDate, toIsoDate } from '@shared/dates'
+import { safeFileName } from '@shared/report'
+import { getSettings } from '../db/repos/settings'
 import { AppError } from '../errors'
 import { closeDb, dbPath, getDb } from '../db/connection'
 import { SCHEMA_VERSION } from '../db/migrate'
 
+const p2 = (n: number): string => String(n).padStart(2, '0')
 const stamp = (): string => {
   const d = new Date()
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${toIsoDate(d)}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+  return `${toIsoDate(d)}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`
+}
+
+/** "GreyBook Backup - Demo Traders - 17 Dec 2026 1530.db" */
+export function backupFileName(businessName: string, d = new Date()): string {
+  const when = `${formatLongDate(toIsoDate(d))} ${p2(d.getHours())}${p2(d.getMinutes())}`
+  return safeFileName(['GreyBook Backup', businessName.trim(), when].filter(Boolean).join(' - ')) + '.db'
 }
 
 const REQUIRED_TABLES = ['users', 'parties', 'trade_entries', 'payments', 'settings']
@@ -19,7 +28,7 @@ const REQUIRED_TABLES = ['users', 'parties', 'trade_entries', 'payments', 'setti
 export async function createBackup(win: BrowserWindow | null): Promise<BackupResult | null> {
   const opts = {
     title: 'Save backup',
-    defaultPath: `GreyBook-backup-${stamp()}.db`,
+    defaultPath: join(app.getPath('documents'), backupFileName(getSettings(getDb()).businessName)),
     filters: [{ name: 'GreyBook backup', extensions: ['db'] }]
   }
   const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)

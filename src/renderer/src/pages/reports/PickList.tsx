@@ -22,6 +22,8 @@ export function PickList<T extends { id: number }>(props: {
   /** rows the extra controls leave out */
   keep?: (row: T) => boolean
   totals?: (rows: T[]) => Record<number, CellValue>
+  /** cards above the list, worked out from the rows shown (e.g. total Dr / Cr) */
+  summary?: (rows: T[]) => ReactNode
   intro?: string
   /** buttons on the right of the heading (New Purchase, Whole register…) */
   actions?: ReactNode
@@ -42,6 +44,7 @@ export function PickList<T extends { id: number }>(props: {
         {props.actions && <div className="head-actions">{props.actions}</div>}
       </div>
       {props.intro && <p className="muted">{props.intro}</p>}
+      {props.summary && props.rows && props.summary(shown)}
       <div className="list-toolbar">
         <label className="field inline grow">
           <span>Search</span>

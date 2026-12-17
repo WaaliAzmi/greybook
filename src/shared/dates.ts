@@ -20,6 +20,15 @@ export function formatDate(iso: string | null | undefined): string {
  * Accepts dd/mm/yyyy with / . - or space between the parts, d/m/yy (yy → 20yy),
  * and digits only: ddmmyyyy or ddmmyy.
  */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** '2026-12-01' → '01 Dec 2026' (for file names: readable, and no slashes) */
+export function formatLongDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split('-')
+  const mon = MONTHS[Number(m) - 1]
+  return y && mon && d ? `${d} ${mon} ${y}` : iso
+}
+
 export function parseDayFirst(text: string): string | null {
   const t = text.trim()
   let parts: string[] | null = null

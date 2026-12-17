@@ -4,6 +4,7 @@
  */
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { accountFor, partyInput, type TestType } from './partyInput'
 import { configure, migrate, MIGRATIONS, SCHEMA_VERSION } from '../src/main/db/migrate'
 import * as records from '../src/main/services/records'
 import * as reports from '../src/main/services/reports'
@@ -14,17 +15,8 @@ import type { InvestorShareInput, PartyInput, TradeEntryInput } from '@shared/ty
 let db: Database.Database
 let quality: number
 
-const party = (name: string, type: PartyInput['type'], opening = 0, side: 'Dr' | 'Cr' = 'Dr'): number =>
-  records.createParty(db, {
-    name,
-    type,
-    phone: null,
-    address: null,
-    ntnGst: null,
-    openingBalancePaisa: opening,
-    openingSide: side,
-    isActive: true
-  }).id
+const party = (name: string, type: TestType, opening = 0, side: 'Dr' | 'Cr' = 'Dr'): number =>
+  records.createParty(db, partyInput(name, type, opening, side)).id
 
 /** 1000 m at Rs 100 = Rs 100,000 (10,000,000 paisa), no GST, unless overridden */
 const input = (kind: 'sale' | 'purchase', partyId: number, over: Partial<TradeEntryInput> = {}): TradeEntryInput => ({
@@ -50,7 +42,7 @@ const shares = (...list: [number, number][]): InvestorShareInput[] =>
 const pay = (direction: 'received' | 'paid', partyId: number, date: string, amountPaisa: number) =>
   records.createPayment(
     db,
-    { direction, date, partyId, amountPaisa, mode: 'bank', reference: null, againstLotNo: null, remarks: null },
+    { direction, account: accountFor(db, partyId), date, partyId, amountPaisa, mode: 'bank', reference: null, againstLotNo: null, remarks: null },
     null
   )
 
@@ -82,14 +74,16 @@ describe('upgrading an existing database to schema 4', () => {
     expect(old.pragma('foreign_keys', { simple: true })).toBe(1)
     const e = getEntry(old, 42)!
     expect(e).toMatchObject({ lotNo: 55, partyId: 7, qualityId: 3, remarks: 'kept', partyName: 'Ali Traders', investors: [] })
-    expect(old.prepare('SELECT opening_balance_paisa, opening_side FROM parties WHERE id = 7').get()).toEqual({
-      opening_balance_paisa: 5000,
-      opening_side: 'Cr'
+    // schema 6 keeps the opening on the supplier account
+    expect(old.prepare('SELECT account, amount_paisa, side FROM party_openings WHERE party_id = 7').get()).toEqual({
+      account: 'supplier',
+      amount_paisa: 5000,
+      side: 'Cr'
     })
     expect(old.prepare('SELECT party_id FROM payments WHERE id = 9').get()).toEqual({ party_id: 7 })
 
     // new rules hold, and foreign keys still point at the rebuilt tables
-    old.exec(`INSERT INTO parties (name, type) VALUES ('Investor A', 'investor')`)
+    old.exec(`INSERT INTO parties (name, is_investor) VALUES ('Investor A', 1)`)
     old.exec(`UPDATE trade_entries SET lot_no = NULL WHERE id = 42`)
     expect(() => old.exec(`DELETE FROM parties WHERE id = 7`)).toThrow(/FOREIGN KEY/)
     expect(() =>
@@ -128,23 +122,19 @@ describe('optional Lot No.', () => {
 })
 
 describe('investor parties', () => {
-  it('lists investors on their own, and alongside suppliers / customers for payments', () => {
+  it('lists each type on its own; a party with two types is in both lists', () => {
     party('Supplier', 'supplier')
     party('Both', 'both')
     const i = party('Investor A', 'investor')
-    expect(listParties(db, { usage: 'investor' }).map((p) => p.id)).toEqual([i])
-    expect(listParties(db, { usage: 'supplier' }).map((p) => p.name)).toEqual(['Both', 'Supplier'])
-    expect(listParties(db, { usage: 'supplier', includeInvestors: true }).map((p) => p.name)).toEqual([
-      'Both',
-      'Investor A',
-      'Supplier'
-    ])
+    const si = records.createParty(db, { ...partyInput('Mill & Investor', 'supplier'), types: ['supplier', 'investor'] }).id
+    expect(listParties(db, { usage: 'investor' }).map((p) => p.id)).toEqual([i, si])
+    expect(listParties(db, { usage: 'supplier' }).map((p) => p.name)).toEqual(['Both', 'Mill & Investor', 'Supplier'])
   })
 
-  it('cannot be the supplier or customer of an entry', () => {
+  it('an investor-only party cannot be the supplier or customer of an entry', () => {
     const i = party('Investor A', 'investor')
-    expect(() => purchase(i)).toThrow(/is an investor/)
-    expect(() => records.createEntry(db, input('sale', i), null)).toThrow(/is an investor/)
+    expect(() => purchase(i)).toThrow(/not set up as a supplier/)
+    expect(() => records.createEntry(db, input('sale', i), null)).toThrow(/not set up as a customer/)
   })
 
   it('takes payments both ways: capital received is Cr, paying back is Dr', () => {
@@ -155,20 +145,25 @@ describe('investor parties', () => {
     expect(ledger.openingPaisa).toBe(-100000)
     expect(ledger.closingPaisa).toBe(-100000 - 5000000 + 1000000)
     const row = reports.outstanding(db, '2026-03-31').rows.find((r) => r.partyId === i)!
-    expect(row).toMatchObject({ type: 'investor', receivedPaisa: 5000000, paidPaisa: 1000000, balancePaisa: -4100000 })
+    expect(row).toMatchObject({ types: ['investor'], investorReceivedPaisa: 5000000, investorPaidPaisa: 1000000, balancePaisa: -4100000 })
+    expect(row.balances).toEqual({ supplier: 0, customer: 0, investor: -4100000 })
   })
 
   it('guards type changes and deletion', () => {
     const s = party('Supplier', 'supplier')
     const i = party('Investor A', 'investor')
     const fresh = party('Fresh', 'customer')
-    const base = { phone: null, address: null, ntnGst: null, openingBalancePaisa: 0, openingSide: 'Dr' as const, isActive: true }
+    const as = (name: string, types: PartyInput['types']): PartyInput => ({ ...partyInput(name, 'supplier'), types })
     purchase(s)
-    expect(() => records.updateParty(db, s, { ...base, name: 'Supplier', type: 'investor' })).toThrow(/Only a party with no/)
-    expect(records.updateParty(db, fresh, { ...base, name: 'Fresh', type: 'investor' }).type).toBe('investor')
+    // a supplier with purchases can become an investor too, but can't stop being a supplier
+    expect(records.updateParty(db, s, as('Supplier', ['supplier', 'investor'])).types).toEqual(['supplier', 'investor'])
+    expect(() => records.updateParty(db, s, as('Supplier', ['investor']))).toThrow(/must stay a Supplier/)
+    expect(records.updateParty(db, fresh, as('Fresh', ['investor'])).types).toEqual(['investor'])
+    // a broker only on its own
+    expect(() => records.updateParty(db, fresh, as('Fresh', ['investor', 'broker']))).toThrow(/broker cannot also be/)
 
     pay('received', i, '2026-03-01', 100)
-    expect(() => records.updateParty(db, i, { ...base, name: 'Investor A', type: 'customer' })).toThrow(/must stay an Investor/)
+    expect(() => records.updateParty(db, i, as('Investor A', ['customer']))).toThrow(/must stay an Investor/)
     expect(() => records.deleteParty(db, i)).toThrow(/cannot be deleted/)
   })
 })
@@ -270,16 +265,7 @@ describe("investors' shares in purchases", () => {
     const a = party('Investor A', 'investor')
     const p1 = purchase(s, { investors: shares([a, 5000]) })
     const p2 = purchase(s)
-    records.updateParty(db, a, {
-      name: 'Investor A',
-      type: 'investor',
-      phone: null,
-      address: null,
-      ntnGst: null,
-      openingBalancePaisa: 0,
-      openingSide: 'Cr',
-      isActive: false
-    })
+    records.updateParty(db, a, partyInput('Investor A', 'investor', 0, 'Cr', { isActive: false }))
     expect(records.updateEntry(db, p1.id, input('purchase', s, { investors: shares([a, 4000]) })).investors[0]!.shareBp).toBe(4000)
     expect(() => records.attachInvestments(db, { investorId: a, items: [{ entryId: p2.id, shareBp: 1000 }] })).toThrow(/inactive/)
     expect(() => purchase(s, { investors: shares([a, 1000]) })).toThrow(/inactive/)

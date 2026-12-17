@@ -1,7 +1,19 @@
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { parseMoney, toEditText } from '@shared/money'
-import { PARTY_TYPE_LABEL, type Party, type PartyInput, type PartyType, type Side } from '@shared/types'
+import { formatBalance, parseMoney, toEditText } from '@shared/money'
+import {
+  ACCOUNT_TYPES,
+  PARTY_TYPE_LABEL,
+  PARTY_TYPES,
+  hasType,
+  partyTypesText,
+  type AccountType,
+  type Openings,
+  type Party,
+  type PartyInput,
+  type PartyType,
+  type Side
+} from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
@@ -14,17 +26,22 @@ import { useFilters, usePagedList } from '../../hooks/usePagedList'
 
 const columns: DataColumn<Party>[] = [
   { header: 'Name', type: 'text', value: (p) => p.name },
-  { header: 'Type', type: 'text', value: (p) => PARTY_TYPE_LABEL[p.type] },
+  { header: 'Type', type: 'text', value: (p) => partyTypesText(p.types) },
   { header: 'Phone', type: 'text', value: (p) => p.phone },
   { header: 'Address', type: 'text', value: (p) => p.address },
   { header: 'NTN / GST No.', type: 'text', value: (p) => p.ntnGst },
-  {
-    header: 'Opening Balance',
-    type: 'balance',
-    value: (p) => (p.openingSide === 'Dr' ? p.openingBalancePaisa : -p.openingBalancePaisa)
-  },
+  { header: 'Opening Balance', type: 'text', value: (p) => openingsText(p.openings) },
   { header: 'Status', type: 'text', value: (p) => (p.isActive ? 'Active' : 'Inactive') }
 ]
+
+/** "Supplier Rs 1,000 Cr · Investor Rs 500 Cr" (only the accounts that have one) */
+function openingsText(o: Openings): string | null {
+  const parts = ACCOUNT_TYPES.flatMap((t) => {
+    const x = o[t]
+    return x ? [`${PARTY_TYPE_LABEL[t]} ${formatBalance(x.side === 'Dr' ? x.amountPaisa : -x.amountPaisa)}`] : []
+  })
+  return parts.length ? parts.join(' · ') : null
+}
 
 export function PartiesPage(): ReactNode {
   const { toast, confirm } = useApp()
@@ -76,8 +93,8 @@ export function PartiesPage(): ReactNode {
               <option value="">All</option>
               <option value="supplier">Suppliers</option>
               <option value="customer">Customers</option>
-              <option value="both">Both</option>
               <option value="investor">Investors</option>
+              <option value="broker">Brokers</option>
             </select>
           </label>
           <label className="field inline check">
@@ -116,40 +133,69 @@ export function PartiesPage(): ReactNode {
   )
 }
 
+/** suppliers and investors usually start with us owing them (Cr); customers owing us (Dr) */
+const defaultSide = (t: AccountType): Side => (t === 'customer' ? 'Dr' : 'Cr')
+
+const TYPE_HINT: Record<PartyType, string> = {
+  supplier: 'we buy from them',
+  customer: 'we sell to them',
+  investor: 'puts money into purchases',
+  broker: 'we pay them brokerage'
+}
+
 function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: () => void }): ReactNode {
   const { toast } = useApp()
   const navigate = useNavigate()
   const p = props.party
   const [name, setName] = useState(p?.name ?? '')
-  const [type, setType] = useState<PartyType>(p?.type ?? 'customer')
+  const [types, setTypes] = useState<PartyType[]>(p?.types ?? ['customer'])
   const [phone, setPhone] = useState(p?.phone ?? '')
   const [address, setAddress] = useState(p?.address ?? '')
   const [ntnGst, setNtnGst] = useState(p?.ntnGst ?? '')
-  const [opening, setOpening] = useState(p ? toEditText(p.openingBalancePaisa) : '0')
-  // suppliers and investors usually start with us owing them (Cr); customers owing us (Dr)
-  const defaultSide = (t: PartyType): Side => (t === 'supplier' || t === 'investor' ? 'Cr' : 'Dr')
-  const [side, setSide] = useState<Side>(p?.openingSide ?? defaultSide(type))
+  // one opening per account; kept while a type is unticked so ticking it again brings it back
+  const [openings, setOpenings] = useState<Record<AccountType, { amount: string; side: Side }>>(() => {
+    const o = (t: AccountType): { amount: string; side: Side } => ({
+      amount: p?.openings[t] ? toEditText(p.openings[t]!.amountPaisa) : '0',
+      side: p?.openings[t]?.side ?? defaultSide(t)
+    })
+    return { supplier: o('supplier'), customer: o('customer'), investor: o('investor') }
+  })
   const [isActive, setIsActive] = useState(p?.isActive ?? true)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const broker = types.includes('broker')
+  const toggle = (t: PartyType, on: boolean): void => {
+    // a broker is only a broker: ticking it clears the others, ticking another clears broker
+    if (on) setTypes(t === 'broker' ? ['broker'] : [...types.filter((x) => x !== 'broker'), t])
+    else setTypes(types.filter((x) => x !== t))
+  }
+  const accounts = ACCOUNT_TYPES.filter((t) => types.includes(t))
+  const setOpening = (t: AccountType, v: Partial<{ amount: string; side: Side }>): void =>
+    setOpenings({ ...openings, [t]: { ...openings[t], ...v } })
+
   const save = async (): Promise<void> => {
     if (busy) return
     const e: Record<string, string> = {}
     if (!name.trim()) e.name = 'Required'
-    const openingBalancePaisa = opening.trim() === '' ? 0 : parseMoney(opening)
-    if (openingBalancePaisa === null) e.opening = 'Invalid amount'
+    if (!types.length) e.types = 'Tick at least one'
+    const out: Openings = {}
+    for (const t of accounts) {
+      const text = openings[t].amount.trim()
+      const paisa = text === '' ? 0 : parseMoney(text)
+      if (paisa === null || paisa < 0) e[`opening.${t}`] = 'Invalid amount'
+      else if (paisa > 0) out[t] = { amountPaisa: paisa, side: openings[t].side }
+    }
     setErrors(e)
     if (Object.keys(e).length) return
     const input: PartyInput = {
       name: name.trim(),
-      type,
+      types: PARTY_TYPES.filter((t) => types.includes(t)),
       phone: phone.trim() || null,
       address: address.trim() || null,
       ntnGst: ntnGst.trim() || null,
-      openingBalancePaisa: openingBalancePaisa!,
-      openingSide: side,
+      openings: out,
       isActive
     }
     setBusy(true)
@@ -174,53 +220,60 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
           <Field label="Name" error={errors.name} className="span-2">
             <input value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={120} />
           </Field>
-          <Field label="Type">
-            <select
-              value={type}
-              onChange={(e) => {
-                const t = e.target.value as PartyType
-                setType(t)
-                if (!p && (opening === '0' || opening === '')) setSide(defaultSide(t))
-              }}
-            >
-              <option value="customer">Customer</option>
-              <option value="supplier">Supplier</option>
-              <option value="both">Both (buys and sells)</option>
-              <option value="investor">Investor (puts money into purchases)</option>
-            </select>
+          <Field label="Type (tick all that apply)" error={errors.types} className="span-2">
+            <div className="check-row">
+              {PARTY_TYPES.map((t) => (
+                <label key={t} className="check-option" title={TYPE_HINT[t]}>
+                  <input type="checkbox" checked={types.includes(t)} onChange={(e) => toggle(t, e.target.checked)} />
+                  <span>
+                    {PARTY_TYPE_LABEL[t]} <span className="muted small">({TYPE_HINT[t]})</span>
+                  </span>
+                </label>
+              ))}
+            </div>
           </Field>
           <Field label="Phone">
             <input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={40} />
           </Field>
-          <Field label="Address" className="span-2">
-            <input value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} />
-          </Field>
           <Field label="NTN / GST No. (optional)">
             <input value={ntnGst} onChange={(e) => setNtnGst(e.target.value)} maxLength={40} />
           </Field>
+          <Field label="Address" className="span-2">
+            <input value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} />
+          </Field>
+          {accounts.map((t) => (
+            <OpeningFields
+              key={t}
+              label={accounts.length > 1 ? `Opening Balance as ${PARTY_TYPE_LABEL[t]} (Rs)` : 'Opening Balance (Rs)'}
+              value={openings[t]}
+              error={errors[`opening.${t}`]}
+              onChange={(v) => setOpening(t, v)}
+            />
+          ))}
           <label className="field check">
             <span>Active</span>
             <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
           </label>
-          <Field label="Opening Balance (Rs)" error={errors.opening}>
-            <DecimalInput value={opening} onChange={setOpening} />
-          </Field>
-          <Field label="Opening Side">
-            <select value={side} onChange={(e) => setSide(e.target.value as Side)}>
-              <option value="Dr">Dr (party owes us)</option>
-              <option value="Cr">Cr (we owe party)</option>
-            </select>
-          </Field>
         </div>
-        {type === 'investor' && (
+        {broker ? (
           <p className="muted small">
-            Money received from an investor (Payments Received) is capital we owe them; money paid to them (Payments
-            Paid) is a return or profit share. Attach the purchases they fund on the purchase itself or under Investors.
+            A broker is only a broker. Record what you pay them under Brokers; it counts as brokerage (an expense) on the
+            Profit &amp; Loss.
+          </p>
+        ) : types.includes('investor') ? (
+          <p className="muted small">
+            Record money received from and paid to an investor, and the profit owed to them, under Investors. Attach the
+            purchases they fund on the purchase itself or under Investors.
+          </p>
+        ) : null}
+        {accounts.length > 1 && (
+          <p className="muted small">
+            This party keeps a separate balance for each type. Reports show each one, or all of them together.
           </p>
         )}
         {formError && <div className="form-error">{formError}</div>}
         <div className="actions">
-          {p?.type === 'investor' ? (
+          {p && hasType(p, 'investor') ? (
             <button type="button" onClick={() => navigate(`/investors?id=${p.id}`)}>
               Open investments
             </button>
@@ -236,5 +289,26 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
         </div>
       </Form>
     </Modal>
+  )
+}
+
+function OpeningFields(props: {
+  label: string
+  value: { amount: string; side: Side }
+  error?: string
+  onChange: (v: Partial<{ amount: string; side: Side }>) => void
+}): ReactNode {
+  return (
+    <>
+      <Field label={props.label} error={props.error}>
+        <DecimalInput value={props.value.amount} onChange={(amount) => props.onChange({ amount })} />
+      </Field>
+      <Field label="Opening Side">
+        <select value={props.value.side} onChange={(e) => props.onChange({ side: e.target.value as Side })}>
+          <option value="Dr">Dr (party owes us)</option>
+          <option value="Cr">Cr (we owe party)</option>
+        </select>
+      </Field>
+    </>
   )
 }

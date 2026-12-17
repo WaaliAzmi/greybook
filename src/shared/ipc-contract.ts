@@ -2,9 +2,22 @@ import type { ReportDoc } from './report'
 import type {
   AuthStatus,
   BackupResult,
+  BalanceSheetReport,
+  CashBookKind,
+  CashBookReport,
   EntryFilter,
   EntryTotals,
+  Expense,
+  ExpenseCategory,
+  ExpenseFilter,
+  ExpenseInput,
+  DashboardReport,
+  ExpenseReport,
+  GstSummaryReport,
+  InvestorProfit,
+  InvestorProfitInput,
   InvestorReport,
+  LedgerView,
   LotReport,
   LotTotal,
   OutstandingReport,
@@ -15,13 +28,16 @@ import type {
   PartyFilter,
   PartyInput,
   PartyLedgerReport,
+  PartyType,
   Payment,
   PaymentDirection,
   PaymentFilter,
   PaymentInput,
   PaymentsLedgerReport,
   PaymentTotals,
+  ProfitLossReport,
   Quality,
+  ReceivedForRow,
   QualityFilter,
   Role,
   SessionUser,
@@ -29,6 +45,7 @@ import type {
   TradeEntry,
   TradeEntryInput,
   TradeKind,
+  TrialBalanceReport,
   User
 } from './types'
 
@@ -51,11 +68,8 @@ export interface ApiMethods {
   'users.resetPassword': (input: { id: number; newPassword: string }) => void
   'users.remove': (input: { id: number }) => void
 
-  'parties.list': (input: {
-    usage?: 'supplier' | 'customer' | 'investor'
-    includeInvestors?: boolean
-    includeInactive?: boolean
-  }) => Party[]
+  /** parties of one type (all types when omitted), by name */
+  'parties.list': (input: { usage?: PartyType; includeInactive?: boolean }) => Party[]
   /** one batch of the Parties list, by name */
   'parties.page': (input: PartyFilter & PageQuery) => PageOf<Party>
   'parties.create': (input: PartyInput) => Party
@@ -88,8 +102,30 @@ export interface ApiMethods {
   /** a party's total on a lot and what has been paid against it (for the Percent field) */
   'payments.lotTotal': (input: { partyId: number; lotNo: number; direction: PaymentDirection; excludeId?: number }) => LotTotal
 
+  /** the investor's received payments with profit owed and paid for each (for "Paid for" / "Received for") */
+  'investors.receivedFor': (input: { investorId: number }) => ReceivedForRow[]
+  'profits.create': (input: InvestorProfitInput) => InvestorProfit
+  'profits.update': (input: InvestorProfitInput & { id: number }) => InvestorProfit
+  'profits.delete': (input: { id: number }) => void
+
+  'expenseCategories.list': (input: { includeInactive?: boolean }) => ExpenseCategory[]
+  'expenseCategories.create': (input: { name: string }) => ExpenseCategory
+  'expenseCategories.update': (input: { id: number; name: string; isActive: boolean }) => ExpenseCategory
+  'expenseCategories.delete': (input: { id: number }) => void
+  'expenses.page': (input: ExpenseFilter & PageQuery) => PageOf<Expense, PaymentTotals>
+  'expenses.create': (input: ExpenseInput) => Expense
+  'expenses.update': (input: ExpenseInput & { id: number }) => Expense
+  'expenses.delete': (input: { id: number }) => void
+
   /** from omitted = from the beginning */
-  'reports.partyLedger': (input: { partyId: number; from?: string; to?: string; qualityId?: number }) => PartyLedgerReport
+  /** account omitted = all of the party's accounts together */
+  'reports.partyLedger': (input: {
+    partyId: number
+    from?: string
+    to?: string
+    qualityId?: number
+    account?: Exclude<LedgerView, null>
+  }) => PartyLedgerReport
   /** from / to omitted = no limit */
   'reports.paymentsLedger': (input: PaymentFilter) => PaymentsLedgerReport
   'reports.outstanding': (input: { asOf: string; qualityId?: number }) => OutstandingReport
@@ -97,6 +133,13 @@ export interface ApiMethods {
   'reports.partyActivity': (input: void) => PartyActivity[]
   'reports.lot': (input: { lotNo: number; qualityId?: number }) => LotReport
   'reports.investor': (input: { investorId: number; from?: string; to?: string }) => InvestorReport
+  'reports.profitLoss': (input: { from?: string; to?: string }) => ProfitLossReport
+  'reports.balanceSheet': (input: { asOf: string }) => BalanceSheetReport
+  'reports.trialBalance': (input: { asOf: string }) => TrialBalanceReport
+  'reports.cashBook': (input: { from?: string; to?: string; book: CashBookKind }) => CashBookReport
+  'reports.gstSummary': (input: { from?: string; to?: string }) => GstSummaryReport
+  'reports.expenses': (input: { from?: string; to?: string; categoryId?: number }) => ExpenseReport
+  'reports.dashboard': (input: { asOf: string }) => DashboardReport
 
   'export.xlsx': (input: { doc: ReportDoc }) => string | null
   'export.pdf': (input: { doc: ReportDoc }) => string | null

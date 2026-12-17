@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatDate, monthStart, today } from '@shared/dates'
 import { formatAmount, formatBalance, formatPercent, parsePercent, toEditText } from '@shared/money'
-import { FULL_SHARE_BP, type InvestmentRow, type TradeEntry } from '@shared/types'
+import { FULL_SHARE_BP, type InvestmentRow, type ReceivedForRow, type TradeEntry } from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
 import { DataTable, type DataColumn } from '../../components/DataTable'
@@ -10,7 +10,10 @@ import { Calc, Form } from '../../components/Form'
 import { DateRange, DecimalInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
-import { InvestorPaymentForm, InvestorPaymentsList } from './InvestorPayments'
+import { PickList } from '../reports/PickList'
+import { investorParties, partySearchText, usePartyRows } from '../reports/partyRows'
+import { BalanceCards, BalanceViewSelect, PartyBalances, useBalanceView } from '../reports/BalanceView'
+import { InvestorPaymentForm, InvestorPaymentsList, ProfitForm, ReceivedForTable } from './InvestorPayments'
 
 type Row = InvestmentRow & { id: number }
 
@@ -27,32 +30,73 @@ const columns: DataColumn<Row>[] = [
 ]
 
 /**
- * One investor's purchases: attach purchases (with a share %), change a share, or detach.
- * And their money: payments received from them and paid to them (a payment paid can be a percent
- * of one they paid in).
+ * Investors: every investor first (what they fund, received, profit owed, paid, balance); click one
+ * to see the purchases they fund, each payment received from them ("Received for") with the profit
+ * owed and what is paid for it, and all their payments and profit owed.
  */
 export function InvestorsPage(): ReactNode {
-  const { toast, confirm } = useApp()
   const [params, setParams] = useSearchParams()
   const investorId = Number(params.get('id')) || null
+  const setInvestor = (id: number | null): void => setParams(id ? { id: String(id) } : {}, { replace: true })
+  return investorId ? (
+    <InvestorView key={investorId} investorId={investorId} onBack={() => setInvestor(null)} />
+  ) : (
+    <InvestorList onOpen={setInvestor} />
+  )
+}
+
+function InvestorList(props: { onOpen: (id: number) => void }): ReactNode {
+  const [balanceView, setBalanceView] = useBalanceView()
+  const view = investorParties(balanceView)
+  const list = usePartyRows(view.keep, [balanceView])
+  return (
+    <PickList
+      title="Investors"
+      rows={list.data}
+      loading={list.loading}
+      error={list.error}
+      columns={view.columns}
+      text={partySearchText}
+      onOpen={(r) => props.onOpen(r.id)}
+      searchPlaceholder="Name or phone"
+      emptyText='No investors yet. Add one under Parties with the type "Investor".'
+      totals={view.totals}
+      summary={(rows) => (
+        <BalanceCards balances={rows.map(view.balance!)} drLabel="Investors owe us (Dr)" crLabel="We owe investors (Cr)" />
+      )}
+      extra={<BalanceViewSelect value={balanceView} onChange={setBalanceView} typeLabel="As investor" />}
+    />
+  )
+}
+
+type Dialog =
+  | { kind: 'received' }
+  | { kind: 'paid'; forRow?: ReceivedForRow }
+  | { kind: 'profit'; forRow?: ReceivedForRow }
+  | { kind: 'attach' }
+  | { kind: 'share'; row: Row }
+
+function InvestorView(props: { investorId: number; onBack: () => void }): ReactNode {
+  const { toast, confirm } = useApp()
+  const { investorId } = props
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [attaching, setAttaching] = useState(false)
-  const [editing, setEditing] = useState<Row | null>(null)
-  const [paying, setPaying] = useState<'received' | 'paid' | null>(null)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  // bumped after each change so the balances at the top load again
+  const [saved, setSaved] = useState(0)
 
-  const investors = useLoader(() => call('parties.list', { usage: 'investor', includeInactive: true }), [])
   const report = useLoader(
-    () =>
-      investorId
-        ? call('reports.investor', { investorId, from: from || undefined, to: to || undefined })
-        : Promise.resolve(null),
+    () => call('reports.investor', { investorId, from: from || undefined, to: to || undefined }),
     [investorId, from, to]
   )
-  const setInvestor = (id: number | null): void => setParams(id ? { id: String(id) } : {}, { replace: true })
+  const changed = (): void => {
+    report.reload()
+    setSaved((n) => n + 1)
+  }
   const r = report.data
+  const investor = r?.investor ?? null
+  const active = !!investor?.isActive
   const rows: Row[] = (r?.purchases ?? []).map((x) => ({ ...x, id: x.entryId }))
-  const investor = (investors.data ?? []).find((p) => p.id === investorId) ?? null
 
   const detach = async (row: Row): Promise<void> => {
     const ok = await confirm({
@@ -63,11 +107,11 @@ export function InvestorsPage(): ReactNode {
       confirmLabel: 'Detach',
       danger: true
     })
-    if (!ok || !investorId) return
+    if (!ok) return
     try {
       await call('investments.detach', { investorId, entryId: row.entryId })
       toast('Purchase detached')
-      report.reload()
+      changed()
     } catch (err) {
       toast(errorText(err), 'error')
     }
@@ -76,70 +120,94 @@ export function InvestorsPage(): ReactNode {
   const sum = (f: (x: Row) => number): number => rows.reduce((n, x) => n + f(x), 0)
   return (
     <div className="page">
+      <button className="link-button back-link" onClick={props.onBack}>
+        ← Back to all investors
+      </button>
       <div className="page-head">
-        <h1>Investors</h1>
+        <h1>Investors · {investor?.name ?? '…'}</h1>
         <span className="head-actions">
-          <button onClick={() => setPaying('received')} disabled={!investor?.isActive}>
-            Payment received from…
+          <button onClick={() => setDialog({ kind: 'received' })} disabled={!active}>
+            Received from…
           </button>
-          <button onClick={() => setPaying('paid')} disabled={!investor?.isActive}>
-            Payment paid to…
+          <button onClick={() => setDialog({ kind: 'profit' })} disabled={!active}>
+            Profit owed…
           </button>
-          <button className="primary" onClick={() => setAttaching(true)} disabled={!investorId || !investor?.isActive}>
+          <button onClick={() => setDialog({ kind: 'paid' })} disabled={!active}>
+            Paid to…
+          </button>
+          <button className="primary" onClick={() => setDialog({ kind: 'attach' })} disabled={!active}>
             Attach purchases
           </button>
         </span>
       </div>
+      {/* a party that is also a supplier or customer: its other balances too (the investor balance is below) */}
+      {investor && investor.types.length > 1 && <PartyBalances partyId={investorId} account="investor" reloadKey={saved} />}
       <div className="filters">
-        <label className="field inline grow">
-          <span>Investor</span>
-          <PartyCombobox parties={investors.data ?? []} value={investorId} onChange={setInvestor} autoFocus={!investorId} />
-        </label>
         <DateRange from={from} to={to} onChange={(a, b) => (setFrom(a), setTo(b))} />
+        {!from && <span className="muted small">From blank = from the beginning.</span>}
       </div>
       {report.error && <div className="form-error">{report.error}</div>}
-      {!investorId ? (
-        <div className="placeholder muted">
-          {investors.data && investors.data.length === 0
-            ? 'No investors yet. Add one under Parties with the type "Investor".'
-            : 'Select an investor to see the purchases they fund.'}
+      {r && (
+        <div className="summary-strip cols-5">
+          <Calc label="Invested in purchases" value={`Rs ${formatAmount(r.investedPaisa)}`} />
+          <Calc label="Received" value={`Rs ${formatAmount(r.receivedPaisa)}`} />
+          <Calc label="Profit owed" value={`Rs ${formatAmount(r.profitOwedPaisa)}`} />
+          <Calc label="Paid" value={`Rs ${formatAmount(r.paidPaisa)}`} />
+          <Calc label={from || to ? 'Balance at the end (Cr = we owe them)' : 'Balance (Cr = we owe them)'} value={formatBalance(r.closingPaisa)} strong />
         </div>
-      ) : (
-        <>
-          {r && (
-            <div className="summary-strip">
-              <Calc label="Invested in purchases" value={`Rs ${formatAmount(r.investedPaisa)}`} />
-              <Calc label="Capital received" value={`Rs ${formatAmount(r.receivedPaisa)}`} />
-              <Calc label="Paid back" value={`Rs ${formatAmount(r.paidPaisa)}`} />
-              <Calc label="Balance (Cr = we owe them)" value={formatBalance(r.closingPaisa)} strong />
-            </div>
-          )}
-          <DataTable
-            columns={columns}
-            rows={rows}
-            totals={{ 2: `${rows.length} purchase${rows.length === 1 ? '' : 's'}`, 4: sum((x) => x.netMetersCm), 5: sum((x) => x.purchasePaisa), 7: sum((x) => x.amountPaisa) }}
-            onOpen={(row) => setEditing(row)}
-            onDelete={(row) => void detach(row)}
-            emptyText={report.loading ? 'Loading…' : 'No purchases attached in this period. Use "Attach purchases", or add the investor on a purchase.'}
-          />
-          {!from && <p className="muted small">From blank = from the beginning.</p>}
-          {r && investor && <InvestorPaymentsList investor={investor} payments={r.payments} onChanged={report.reload} />}
-        </>
       )}
-      {attaching && investorId && (
-        <AttachDialog investorId={investorId} onClose={() => setAttaching(false)} onDone={report.reload} />
-      )}
-      {paying && investor && (
-        <InvestorPaymentForm
-          investor={investor}
-          direction={paying}
-          payment={null}
-          onClose={() => setPaying(null)}
-          onSaved={report.reload}
+      {r && (
+        <ReceivedForTable
+          rows={r.receivedFor}
+          active={active}
+          onProfit={(row) => setDialog({ kind: 'profit', forRow: row })}
+          onPay={(row) => setDialog({ kind: 'paid', forRow: row })}
         />
       )}
-      {editing && investorId && (
-        <ShareDialog investorId={investorId} row={editing} onClose={() => setEditing(null)} onDone={report.reload} />
+      <section>
+        <h2>Purchases they fund</h2>
+        <DataTable
+          columns={columns}
+          rows={rows}
+          totals={{ 2: `${rows.length} purchase${rows.length === 1 ? '' : 's'}`, 4: sum((x) => x.netMetersCm), 5: sum((x) => x.purchasePaisa), 7: sum((x) => x.amountPaisa) }}
+          onOpen={(row) => setDialog({ kind: 'share', row })}
+          onDelete={(row) => void detach(row)}
+          emptyText={report.loading ? 'Loading…' : 'No purchases attached in this period. Use "Attach purchases", or add the investor on a purchase.'}
+        />
+      </section>
+      {r && investor && (
+        <InvestorPaymentsList
+          investor={investor}
+          payments={r.payments}
+          profits={r.profits}
+          receivedFor={r.receivedFor}
+          onChanged={changed}
+        />
+      )}
+      {dialog?.kind === 'attach' && <AttachDialog investorId={investorId} onClose={() => setDialog(null)} onDone={changed} />}
+      {dialog?.kind === 'share' && (
+        <ShareDialog investorId={investorId} row={dialog.row} onClose={() => setDialog(null)} onDone={changed} />
+      )}
+      {(dialog?.kind === 'received' || dialog?.kind === 'paid') && investor && r && (
+        <InvestorPaymentForm
+          investor={investor}
+          direction={dialog.kind}
+          payment={null}
+          receivedFor={r.receivedFor}
+          forRow={dialog.kind === 'paid' ? dialog.forRow : undefined}
+          onClose={() => setDialog(null)}
+          onSaved={changed}
+        />
+      )}
+      {dialog?.kind === 'profit' && investor && r && (
+        <ProfitForm
+          investor={investor}
+          profit={null}
+          receivedFor={r.receivedFor}
+          forRow={dialog.forRow}
+          onClose={() => setDialog(null)}
+          onSaved={changed}
+        />
       )}
     </div>
   )

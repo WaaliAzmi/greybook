@@ -70,7 +70,7 @@ function Ledger(props: { party: { id: number; name: string } | null; onBack: () 
           party ? `Party: ${party.name}` : '',
           search.trim() ? `Remarks / reference contain: ${search.trim()}` : ''
         ].filter(Boolean)
-        return paymentsLedgerDoc(r, text)
+        return paymentsLedgerDoc(r, text, party?.name ?? null)
       }}
       filters={
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>

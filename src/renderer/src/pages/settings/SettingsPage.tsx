@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { formatPercent, parsePercent, toEditText } from '@shared/money'
+import { formatPercent, parseMoney, parsePercent, toEditText } from '@shared/money'
 import type { Settings } from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp } from '../../context'
@@ -7,12 +7,15 @@ import { Field, Form } from '../../components/Form'
 import { DecimalInput, IntInput } from '../../components/inputs'
 import { getPlatform } from '../../platform'
 
-export function SettingsPage(): ReactNode {
+/** `dataSection`: the host's own "Your data" panel (the cloud app's backup download and restore). */
+export function SettingsPage({ dataSection }: { dataSection?: ReactNode }): ReactNode {
   const { user, settings, reloadSettings, toast } = useApp()
   const isAdmin = user.role === 'admin'
   const [s, setS] = useState<Settings>(settings)
   const [gst, setGst] = useState(toEditText(settings.defaultGstBp))
   const [idle, setIdle] = useState(String(settings.idleLockMinutes))
+  const [cash, setCash] = useState(toEditText(settings.openingCashPaisa))
+  const [bank, setBank] = useState(toEditText(settings.openingBankPaisa))
   const [busy, setBusy] = useState(false)
 
   const saveSettings = async (): Promise<void> => {
@@ -21,9 +24,12 @@ export function SettingsPage(): ReactNode {
     if (gstBp === null || gstBp > 10000) return toast('GST rate must be between 0 and 100', 'error')
     const gstChanged = gstBp !== settings.defaultGstBp
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) return toast('Auto-lock must be 1–480 minutes', 'error')
+    const openingCashPaisa = cash.trim() === '' ? 0 : parseMoney(cash)
+    const openingBankPaisa = bank.trim() === '' ? 0 : parseMoney(bank)
+    if (openingCashPaisa === null || openingBankPaisa === null) return toast('Enter the opening cash and bank as amounts', 'error')
     setBusy(true)
     try {
-      await call('settings.update', { ...s, defaultGstBp: gstBp, idleLockMinutes: minutes })
+      await call('settings.update', { ...s, defaultGstBp: gstBp, idleLockMinutes: minutes, openingCashPaisa, openingBankPaisa })
       await reloadSettings()
       toast(
         gstChanged
@@ -91,6 +97,12 @@ export function SettingsPage(): ReactNode {
                   <option value="Legal">Legal (more room for wide ledgers)</option>
                 </select>
               </Field>
+              <Field label="Opening cash in hand (Rs)" hint="Cash before the first record. Used by the Cash & Bank Book and Trial Balance.">
+                <DecimalInput value={cash} onChange={setCash} />
+              </Field>
+              <Field label="Opening bank balance (Rs)" hint="Bank balance before the first record.">
+                <DecimalInput value={bank} onChange={setBank} />
+              </Field>
             </div>
             {isAdmin && (
               <div className="actions">
@@ -104,13 +116,15 @@ export function SettingsPage(): ReactNode {
       </section>
 
       {getPlatform().kind === 'web' ? (
-        <section className="card">
-          <h2>Your data</h2>
-          <p className="muted small">
-            Your records are stored securely in the cloud and backed up automatically. Any report can be saved as Excel or
-            PDF from its page.
-          </p>
-        </section>
+        (dataSection ?? (
+          <section className="card">
+            <h2>Your data</h2>
+            <p className="muted small">
+              Your records are stored securely in the cloud and backed up automatically. Any report can be saved as Excel
+              or PDF from its page.
+            </p>
+          </section>
+        ))
       ) : (
       <section className="card">
         <h2>Backup and restore</h2>

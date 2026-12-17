@@ -8,20 +8,24 @@ import { FiltersButton } from '../../components/ListControls'
 import { useFilters } from '../../hooks/usePagedList'
 import { outstandingDoc } from './docs'
 import { ReportPage } from './ReportPage'
+import { BalanceViewSelect, useBalanceView } from './BalanceView'
 
 /** Every party's balance as of today; another date, a quality or hiding zero balances behind Filters. */
 export function OutstandingPage(): ReactNode {
   const filters = useFilters({ asOf: '', qualityId: null as number | null, hideZero: false })
   const { asOf, qualityId, hideZero } = filters.applied
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
+  const [view, setView] = useBalanceView()
   return (
     <ReportPage
       title="Outstanding Summary"
-      deps={[asOf, hideZero, qualityId]}
+      deps={[asOf, hideZero, qualityId, view]}
       build={async () =>
-        outstandingDoc(await call('reports.outstanding', { asOf: asOf || today(), qualityId: qualityId ?? undefined }), hideZero)
+        outstandingDoc(await call('reports.outstanding', { asOf: asOf || today(), qualityId: qualityId ?? undefined }), hideZero, view)
       }
       filters={
+        <>
+        {qualityId === null && <BalanceViewSelect value={view} onChange={setView} typeLabel="Each type separately" />}
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <label className="field inline">
             <span>As of</span>
@@ -49,6 +53,7 @@ export function OutstandingPage(): ReactNode {
             </label>
           )}
         </FiltersButton>
+        </>
       }
     />
   )

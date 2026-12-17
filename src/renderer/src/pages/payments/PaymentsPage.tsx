@@ -10,8 +10,10 @@ import {
   type Payment,
   type PaymentDirection,
   type PaymentInput,
+  type PaymentAccount,
   type PaymentMode
 } from '@shared/types'
+import { BalanceCards, BalanceViewSelect, PartyBalances, useBalanceView } from '../reports/BalanceView'
 import { isIsoDate } from '@shared/dates'
 import { paidTag, paymentForText } from '../reports/docs'
 import { call, errorText } from '../../api'
@@ -22,7 +24,7 @@ import { DateInput, DateRange, DecimalInput, IntInput } from '../../components/i
 import { Modal } from '../../components/Modal'
 import { PartyCombobox } from '../../components/PartyCombobox'
 import { PickList } from '../reports/PickList'
-import { partySearchText, paymentParties, usePartyRows } from '../reports/partyRows'
+import { brokerParties, partySearchText, paymentParties, usePartyRows } from '../reports/partyRows'
 import { FiltersButton, Pager } from '../../components/ListControls'
 import { useFilters, usePagedList } from '../../hooks/usePagedList'
 import { useAltKey } from '../../hooks/useHotkey'
@@ -43,29 +45,37 @@ const columns: DataColumn<Payment>[] = [
   { header: 'Remarks', type: 'text', value: (p) => paymentForText(p) }
 ]
 
-/** Payments Received / Paid: the parties first; click one to see and filter its payments. */
+/**
+ * Payments Received / Paid (customers' and suppliers' trade payments), and Brokers (brokerage paid):
+ * the parties first; click one to see and filter its payments.
+ */
 export function PaymentsPage({ direction }: { direction: PaymentDirection }): ReactNode {
-  return <PaymentsByParty key={direction} direction={direction} />
+  return <PaymentsByParty key={direction} direction={direction} broker={false} />
 }
 
-function PaymentsByParty({ direction }: { direction: PaymentDirection }): ReactNode {
+/** Brokers: the brokers and what has been paid to each (brokerage, an expense on the P&L). */
+export function BrokersPage(): ReactNode {
+  return <PaymentsByParty direction="paid" broker />
+}
+
+function PaymentsByParty({ direction, broker }: { direction: PaymentDirection; broker: boolean }): ReactNode {
   const received = direction === 'received'
   const [party, setParty] = useState<{ id: number; name: string } | null>(null)
   const [editing, setEditing] = useState<Payment | 'new' | null>(null)
   // bumped after each save so whichever list is showing loads again
   const [saved, setSaved] = useState(0)
 
+  // investors' payments are recorded under Investors, brokers' under Brokers
   const parties = useLoader(
-    // investors take part both ways: capital received from them, returns paid to them
-    () => call('parties.list', { usage: received ? 'customer' : 'supplier', includeInvestors: true, includeInactive: true }),
-    [direction]
+    () => call('parties.list', { usage: broker ? 'broker' : received ? 'customer' : 'supplier', includeInactive: true }),
+    [direction, broker]
   )
   useAltKey('n', () => setEditing('new'))
 
   const formParties = (parties.data ?? []).filter(
     (p) => p.isActive || (editing !== 'new' && editing !== null && editing.partyId === p.id)
   )
-  const title = received ? 'Payments Received' : 'Payments Paid'
+  const title = broker ? 'Brokers' : received ? 'Payments Received' : 'Payments Paid'
   const newButton = (
     <button className="primary" onClick={() => setEditing('new')}>
       New Payment <kbd>Alt+N</kbd>
@@ -78,6 +88,7 @@ function PaymentsByParty({ direction }: { direction: PaymentDirection }): ReactN
         <PartyPayments
           key={party.id}
           direction={direction}
+          broker={broker}
           title={title}
           party={party}
           saved={saved}
@@ -86,11 +97,12 @@ function PaymentsByParty({ direction }: { direction: PaymentDirection }): ReactN
           onEdit={setEditing}
         />
       ) : (
-        <PaymentParties direction={direction} title={title} saved={saved} newButton={newButton} onOpen={setParty} />
+        <PaymentParties direction={direction} broker={broker} title={title} saved={saved} newButton={newButton} onOpen={setParty} />
       )}
       {editing && (
         <PaymentForm
           direction={direction}
+          broker={broker}
           payment={editing === 'new' ? null : editing}
           parties={formParties}
           defaultPartyId={party?.id}
@@ -104,13 +116,16 @@ function PaymentsByParty({ direction }: { direction: PaymentDirection }): ReactN
 
 function PaymentParties(props: {
   direction: PaymentDirection
+  broker: boolean
   title: string
   saved: number
   newButton: ReactNode
   onOpen: (p: { id: number; name: string }) => void
 }): ReactNode {
-  const view = paymentParties(props.direction)
-  const list = usePartyRows(view.keep, [props.direction, props.saved])
+  const received = props.direction === 'received'
+  const [balanceView, setBalanceView] = useBalanceView()
+  const view = props.broker ? brokerParties : paymentParties(props.direction, balanceView)
+  const list = usePartyRows(view.keep, [props.direction, props.broker, balanceView, props.saved])
   return (
     <PickList
       title={props.title}
@@ -122,14 +137,31 @@ function PaymentParties(props: {
       text={partySearchText}
       onOpen={(r) => props.onOpen({ id: r.id, name: r.name })}
       searchPlaceholder="Name or phone"
-      emptyText="No payments yet. Press Alt+N to add one."
+      emptyText={props.broker ? 'No brokers yet. Add one under Parties (type Broker).' : 'No payments yet. Press Alt+N to add one.'}
       totals={view.totals}
+      summary={
+        view.balance
+          ? (rows) => (
+              <BalanceCards
+                balances={rows.map(view.balance!)}
+                drLabel={received ? 'Customers owe us (Dr)' : 'Suppliers owe us (Dr)'}
+                crLabel={received ? 'We owe customers (Cr)' : 'We owe suppliers (Cr)'}
+              />
+            )
+          : undefined
+      }
+      extra={
+        props.broker ? undefined : (
+          <BalanceViewSelect value={balanceView} onChange={setBalanceView} typeLabel={received ? 'As customer' : 'As supplier'} />
+        )
+      }
     />
   )
 }
 
 function PartyPayments(props: {
   direction: PaymentDirection
+  broker: boolean
   title: string
   party: { id: number; name: string }
   saved: number
@@ -142,8 +174,10 @@ function PartyPayments(props: {
   // all of the party's payments by default; filters only if wanted
   const filters = useFilters({ from: '', to: '', search: '' })
   const { from, to, search } = filters.applied
-  const list = usePagedList(`payments.${direction}`, (q) => call('payments.page', q), {
+  const account: PaymentAccount = props.broker ? 'broker' : 'trade'
+  const list = usePagedList(`payments.${account}.${direction}`, (q) => call('payments.page', q), {
     direction,
+    account,
     partyId: props.party.id,
     from: from || undefined,
     to: to || undefined,
@@ -174,13 +208,14 @@ function PartyPayments(props: {
 
   const n = list.data?.total ?? 0
   // every row is this party: no party column
-  const cols = columns.filter((c) => c.header !== 'Party')
+  // every row is this party: no party column; a broker's payments are never against a lot
+  const cols = columns.filter((c) => c.header !== 'Party' && (!props.broker || (c.header !== 'Against Lot' && c.header !== '%')))
   const idx = (h: string): number => cols.findIndex((c) => c.header === h)
 
   return (
     <div className="page fill">
       <button className="link-button back-link" onClick={props.onBack}>
-        ← Back to all parties
+        ← Back to all {props.broker ? 'brokers' : 'parties'}
       </button>
       <div className="page-head">
         <h1>
@@ -188,6 +223,11 @@ function PartyPayments(props: {
         </h1>
         {props.newButton}
       </div>
+      <PartyBalances
+        partyId={props.party.id}
+        account={props.broker ? 'broker' : direction === 'received' ? 'customer' : 'supplier'}
+        reloadKey={props.saved}
+      />
       <div className="list-toolbar">
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <DateRange from={filters.draft.from} to={filters.draft.to} onChange={(a, b) => filters.setDraft({ from: a, to: b })} />
@@ -230,6 +270,7 @@ function PartyPayments(props: {
 
 function PaymentForm(props: {
   direction: PaymentDirection
+  broker: boolean
   payment: Payment | null
   parties: Party[]
   /** a new payment starts with this party (opened from inside that party's list) */
@@ -254,7 +295,7 @@ function PaymentForm(props: {
   const [busy, setBusy] = useState(false)
 
   // the party's total with GST under this lot, and what's already paid / received against it
-  const lotNo = lot ? Number(lot) : null
+  const lotNo = lot && !props.broker ? Number(lot) : null
   const lotInfo = useLoader(
     () =>
       partyId && lotNo
@@ -283,7 +324,7 @@ function PaymentForm(props: {
     else if (amount) percentFromAmount(amount)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lotInfo.data])
-  const showPercent = !!lotNo && lotTotal > 0 && !p?.againstPaymentId
+  const showPercent = !!lotNo && lotTotal > 0
 
   const save = async (): Promise<void> => {
     if (busy) return
@@ -300,15 +341,14 @@ function PaymentForm(props: {
     if (Object.keys(e).length) return
     const input: PaymentInput = {
       direction: props.direction,
+      account: props.broker ? 'broker' : 'trade',
       date,
       partyId: partyId!,
       amountPaisa: amountPaisa!,
       mode,
       reference: reference.trim() || null,
       againstLotNo: lotNo,
-      // an investor payment paid against a received one keeps its percent and link (edited on Investors)
-      percentBp: p?.againstPaymentId ? p.percentBp : percentBp,
-      againstPaymentId: p?.againstPaymentId ?? null,
+      percentBp,
       remarks: remarks.trim() || null
     }
     setBusy(true)
@@ -326,7 +366,7 @@ function PaymentForm(props: {
     }
   }
 
-  const title = `${p ? 'Edit' : 'New'} ${props.direction === 'received' ? 'Payment Received' : 'Payment Paid'}`
+  const title = `${p ? 'Edit' : 'New'} ${props.broker ? 'Broker Payment' : props.direction === 'received' ? 'Payment Received' : 'Payment Paid'}`
   return (
     <Modal title={title} onClose={props.onClose} tone={props.direction === 'received' ? 'sale' : 'purchase'}>
       <Form onSubmit={() => void save()}>
@@ -345,13 +385,16 @@ function PaymentForm(props: {
             />
           </Field>
           <Field
-            label={
-              props.direction === 'received' ? 'Received from (Customer or Investor)' : 'Paid to (Supplier or Investor)'
-            }
+            label={props.broker ? 'Paid to (Broker)' : props.direction === 'received' ? 'Received from (Customer)' : 'Paid to (Supplier)'}
             error={errors.party}
             className="span-2"
           >
-            <PartyCombobox parties={props.parties} value={partyId} onChange={setPartyId} />
+            <PartyCombobox
+              parties={props.parties}
+              value={partyId}
+              onChange={setPartyId}
+              side={props.broker ? 'broker' : props.direction === 'received' ? 'customer' : 'supplier'}
+            />
           </Field>
           <Field label="Mode">
             <select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
@@ -365,9 +408,11 @@ function PaymentForm(props: {
           <Field label="Reference / Cheque No." error={errors.reference}>
             <input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={80} />
           </Field>
-          <Field label="Against Lot No. (optional)">
-            <IntInput value={lot} onChange={setLot} disabled={!!p?.againstPaymentId} />
-          </Field>
+          {!props.broker && (
+            <Field label="Against Lot No. (optional)">
+              <IntInput value={lot} onChange={setLot} />
+            </Field>
+          )}
           {lotNo && partyId && lotInfo.data ? (
             lotInfo.data.totalPaisa > 0 ? (
               <>
@@ -400,9 +445,6 @@ function PaymentForm(props: {
               />
             )
           ) : null}
-          {p?.againstPayment && (
-            <Calc label="For" value={paymentForText({ ...p, remarks: null }) ?? ''} />
-          )}
           <Field label="Remarks">
             <input value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={300} />
           </Field>

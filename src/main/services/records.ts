@@ -5,22 +5,31 @@
 import type Database from 'better-sqlite3'
 import { calculateTrade } from '@shared/calc'
 import type {
+  Expense,
+  ExpenseCategory,
+  ExpenseInput,
+  InvestorProfit,
+  InvestorProfitInput,
   InvestorShareInput,
   LotTotal,
   Party,
   PartyInput,
   PartyType,
   Payment,
+  PaymentAccount,
   PaymentDirection,
   PaymentInput,
   TradeEntry,
   TradeEntryInput,
   TradeKind
 } from '@shared/types'
-import type { Quality } from '@shared/types'
+import { PARTY_TYPE_LABEL, type Quality } from '@shared/types'
 import {
   attachInvestmentsSchema,
+  expenseCategorySchema,
+  expenseSchema,
   firstIssue,
+  investorProfitSchema,
   lotTotalSchema,
   partySchema,
   paymentSchema,
@@ -33,9 +42,11 @@ import * as qualities from '../db/repos/qualities'
 import * as entries from '../db/repos/entries'
 import * as payments from '../db/repos/payments'
 import * as investments from '../db/repos/investments'
+import * as profits from '../db/repos/profits'
+import * as expenses from '../db/repos/expenses'
 
-const supplies = (t: PartyType): boolean => t === 'supplier' || t === 'both'
-const buys = (t: PartyType): boolean => t === 'customer' || t === 'both'
+const is = (p: Party, t: PartyType): boolean => p.types.includes(t)
+const article = (t: PartyType): string => (t === 'investor' ? 'an' : 'a')
 
 /* ---------- Parties ---------- */
 
@@ -55,21 +66,16 @@ export function updateParty(db: Database.Database, id: number, input: PartyInput
   if (!existing) throw new AppError('Party not found.')
   const clash = parties.findPartyByName(db, parsed.data.name)
   if (clash && clash.id !== id) throw new AppError(`A party named "${parsed.data.name}" already exists.`)
+  // a type the party has records as can't be unticked
   const usage = parties.partyUsage(db, id)
-  const type = parsed.data.type
-  if (existing.type === 'investor' && type !== 'investor' && (usage.hasPayments || usage.hasInvestments)) {
-    throw new AppError('This investor has payments or purchases attached, so it must stay an Investor.')
+  const types = parsed.data.types
+  const keep = (used: boolean, t: PartyType, what: string): void => {
+    if (used && !types.includes(t)) throw new AppError(`This party has ${what}, so it must stay ${article(t)} ${PARTY_TYPE_LABEL[t]}.`)
   }
-  if (existing.type !== 'investor' && type === 'investor' && usage.any) {
-    throw new AppError('Only a party with no purchases, sales or payments can become an Investor. Add the investor as a new party.')
-  }
-  if (type === 'investor') return parties.updateParty(db, id, parsed.data)
-  if (usage.asSupplier && !supplies(parsed.data.type)) {
-    throw new AppError('This party has purchases or payments paid, so it must stay a Supplier (or Both).')
-  }
-  if (usage.asCustomer && !buys(parsed.data.type)) {
-    throw new AppError('This party has sales or payments received, so it must stay a Customer (or Both).')
-  }
+  keep(usage.asSupplier, 'supplier', 'purchases or payments paid')
+  keep(usage.asCustomer, 'customer', 'sales or payments received')
+  keep(usage.asInvestor, 'investor', 'investor payments, profit owed or purchases attached')
+  keep(usage.asBroker, 'broker', 'broker payments')
   return parties.updateParty(db, id, parsed.data)
 }
 
@@ -87,26 +93,28 @@ export function deleteParty(db: Database.Database, id: number): void {
   }
 }
 
-/** The party must exist, be usable for this side, and be active unless it was already on the record. */
-function checkParty(db: Database.Database, partyId: number, side: 'supplier' | 'customer', previousPartyId?: number): Party {
+/** The party must exist, have this type, and be active unless it was already on the record. */
+function checkParty(db: Database.Database, partyId: number, type: PartyType, previousPartyId?: number): Party {
   const p = parties.getParty(db, partyId)
   if (!p) throw new AppError('Select a party from the list.')
-  if (p.type === 'investor') {
-    throw new AppError(`"${p.name}" is an investor. Purchases and sales need a supplier or customer; add investors to a purchase under Investors.`)
-  }
-  const ok = side === 'supplier' ? supplies(p.type) : buys(p.type)
-  if (!ok) throw new AppError(`"${p.name}" is not set up as a ${side}.`)
+  if (!is(p, type)) throw new AppError(`"${p.name}" is not set up as ${article(type)} ${type}.`)
   if (!p.isActive && p.id !== previousPartyId) throw new AppError(`"${p.name}" is inactive.`)
   return p
 }
 
-/** Payments: suppliers / customers as before; investors either way (capital in, returns out). */
-function checkPaymentParty(db: Database.Database, partyId: number, direction: PaymentDirection, previousPartyId?: number): Party {
-  const p = parties.getParty(db, partyId)
-  if (!p) throw new AppError('Select a party from the list.')
-  if (p.type !== 'investor') return checkParty(db, partyId, sideForDirection(direction), previousPartyId)
-  if (!p.isActive && p.id !== previousPartyId) throw new AppError(`"${p.name}" is inactive.`)
-  return p
+/**
+ * Payments: the account says who the party is to us. Trade: paid to a supplier, received from a
+ * customer. Investor: either way (capital in, returns out). Broker: paid only.
+ */
+function checkPaymentParty(
+  db: Database.Database,
+  partyId: number,
+  direction: PaymentDirection,
+  account: PaymentAccount,
+  previousPartyId?: number
+): Party {
+  const type: PartyType = account === 'trade' ? sideForDirection(direction) : account
+  return checkParty(db, partyId, type, previousPartyId)
 }
 
 /** Each investor must exist, be an investor, and be active unless already on this purchase. */
@@ -114,7 +122,7 @@ function checkInvestors(db: Database.Database, shares: InvestorShareInput[], pre
   for (const s of shares) {
     const p = parties.getParty(db, s.investorId)
     if (!p) throw new AppError('Select each investor from the list.')
-    if (p.type !== 'investor') throw new AppError(`"${p.name}" is not set up as an investor.`)
+    if (!is(p, 'investor')) throw new AppError(`"${p.name}" is not set up as an investor.`)
     if (!p.isActive && !previous.some((x) => x.investorId === p.id)) throw new AppError(`"${p.name}" is inactive.`)
   }
 }
@@ -213,7 +221,7 @@ export function deleteEntry(db: Database.Database, id: number): void {
 
 function getInvestor(db: Database.Database, investorId: number): Party {
   const p = parties.getParty(db, investorId)
-  if (!p || p.type !== 'investor') throw new AppError('Select an investor from the list.')
+  if (!p || !is(p, 'investor')) throw new AppError('Select an investor from the list.')
   return p
 }
 
@@ -260,7 +268,7 @@ export function detachInvestment(db: Database.Database, input: { investorId: num
 
 /* ---------- Payments ---------- */
 
-function parsePayment(input: PaymentInput): PaymentInput {
+function parsePayment(input: PaymentInput): PaymentInput & { account: PaymentAccount } {
   const parsed = paymentSchema.safeParse(input)
   if (!parsed.success) throw new AppError(firstIssue(parsed.error))
   return parsed.data
@@ -277,21 +285,20 @@ export function paymentLotTotal(
   return payments.lotTotal(db, partyId, lotNo, direction, excludeId)
 }
 
-/** A payment paid to an investor against one of their received payments: check that payment. */
-function checkAgainstPayment(db: Database.Database, p: PaymentInput, party: Party, selfId?: number): void {
-  if (!p.againstPaymentId) return
-  if (party.type !== 'investor') throw new AppError('Only a payment to an investor can be against a received payment.')
-  const base = payments.getPayment(db, p.againstPaymentId)
+/** A "Received for" link (payment paid, or profit owed): one of this investor's received payments. */
+function checkReceivedFor(db: Database.Database, againstPaymentId: number | null | undefined, investor: Party, selfId?: number): void {
+  if (!againstPaymentId) return
+  const base = payments.getPayment(db, againstPaymentId)
   if (!base || base.id === selfId) throw new AppError('Select a received payment from the list.')
-  if (base.direction !== 'received' || base.partyId !== p.partyId) {
-    throw new AppError(`Select a payment received from ${party.name}.`)
+  if (base.direction !== 'received' || base.account !== 'investor' || base.partyId !== investor.id) {
+    throw new AppError(`Select a payment received from ${investor.name}.`)
   }
 }
 
 export function createPayment(db: Database.Database, input: PaymentInput, userId: number | null): Payment {
   const p = parsePayment(input)
-  const party = checkPaymentParty(db, p.partyId, p.direction)
-  checkAgainstPayment(db, p, party)
+  const party = checkPaymentParty(db, p.partyId, p.direction, p.account)
+  checkReceivedFor(db, p.againstPaymentId, party)
   return payments.insertPayment(db, p, userId)
 }
 
@@ -300,10 +307,11 @@ export function updatePayment(db: Database.Database, id: number, input: PaymentI
   const existing = payments.getPayment(db, id)
   if (!existing) throw new AppError('Payment not found.')
   if (existing.direction !== p.direction) throw new AppError('Cannot change the payment direction.')
-  const party = checkPaymentParty(db, p.partyId, p.direction, existing.partyId)
-  checkAgainstPayment(db, p, party, id)
+  if (existing.account !== p.account) throw new AppError('Cannot move a payment to another account.')
+  const party = checkPaymentParty(db, p.partyId, p.direction, p.account, existing.partyId)
+  checkReceivedFor(db, p.againstPaymentId, party, id)
   if (existing.direction === 'received' && p.partyId !== existing.partyId && payments.countPaidAgainst(db, id) > 0) {
-    throw new AppError('Payments have been paid against this payment, so its party cannot change.')
+    throw new AppError('Payments or profit owed are recorded for this payment, so its party cannot change.')
   }
   return payments.updatePayment(db, id, p)
 }
@@ -313,8 +321,99 @@ export function deletePayment(db: Database.Database, id: number): void {
   const against = payments.countPaidAgainst(db, id)
   if (against > 0) {
     throw new AppError(
-      `${against} payment${against === 1 ? ' has' : 's have'} been paid against this payment. Delete ${against === 1 ? 'it' : 'them'} first.`
+      `${against} payment${against === 1 ? '' : 's'} or profit owed record${against === 1 ? ' is' : 's are'} for this payment. Delete ${against === 1 ? 'it' : 'them'} first.`
     )
   }
   payments.deletePayment(db, id)
+}
+
+/* ---------- Investors: profit owed ---------- */
+
+function parseProfit(input: InvestorProfitInput): InvestorProfitInput {
+  const parsed = investorProfitSchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  return parsed.data
+}
+
+export function createProfit(db: Database.Database, input: InvestorProfitInput, userId: number | null): InvestorProfit {
+  const x = parseProfit(input)
+  const investor = checkParty(db, x.investorId, 'investor')
+  checkReceivedFor(db, x.againstPaymentId, investor)
+  return profits.insertProfit(db, x, userId)
+}
+
+export function updateProfit(db: Database.Database, id: number, input: InvestorProfitInput): InvestorProfit {
+  const x = parseProfit(input)
+  const existing = profits.getProfit(db, id)
+  if (!existing) throw new AppError('Profit owed record not found.')
+  const investor = checkParty(db, x.investorId, 'investor', existing.investorId)
+  checkReceivedFor(db, x.againstPaymentId, investor)
+  return profits.updateProfit(db, id, x)
+}
+
+export function deleteProfit(db: Database.Database, id: number): void {
+  if (!profits.getProfit(db, id)) throw new AppError('Profit owed record not found.')
+  profits.deleteProfit(db, id)
+}
+
+/* ---------- Expenses ---------- */
+
+export function createExpenseCategory(db: Database.Database, input: { name: string }): ExpenseCategory {
+  const parsed = expenseCategorySchema.safeParse({ name: input.name, isActive: true })
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  const existing = expenses.findCategoryByName(db, parsed.data.name)
+  if (existing) {
+    if (existing.isActive) throw new AppError(`Category "${existing.name}" already exists.`)
+    return expenses.updateCategory(db, existing.id, parsed.data.name, true)
+  }
+  return expenses.insertCategory(db, parsed.data.name)
+}
+
+export function updateExpenseCategory(
+  db: Database.Database,
+  id: number,
+  input: { name: string; isActive: boolean }
+): ExpenseCategory {
+  const parsed = expenseCategorySchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  if (!expenses.getCategory(db, id)) throw new AppError('Category not found.')
+  const clash = expenses.findCategoryByName(db, parsed.data.name)
+  if (clash && clash.id !== id) throw new AppError(`Category "${clash.name}" already exists.`)
+  return expenses.updateCategory(db, id, parsed.data.name, parsed.data.isActive)
+}
+
+export function deleteExpenseCategory(db: Database.Database, id: number): void {
+  const category = expenses.getCategory(db, id)
+  if (!category) throw new AppError('Category not found.')
+  if (category.expenseCount > 0) {
+    throw new AppError(
+      `"${category.name}" is used on ${category.expenseCount} expense${category.expenseCount === 1 ? '' : 's'} and cannot be deleted. Untick "Active" to hide it instead.`
+    )
+  }
+  expenses.deleteCategory(db, id)
+}
+
+function parseExpense(db: Database.Database, input: ExpenseInput, previousCategoryId?: number): ExpenseInput {
+  const parsed = expenseSchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  const category = expenses.getCategory(db, parsed.data.categoryId)
+  if (!category) throw new AppError('Select a category from the list.')
+  if (!category.isActive && category.id !== previousCategoryId) throw new AppError(`Category "${category.name}" is inactive.`)
+  if (parsed.data.mode === 'cheque' && !parsed.data.reference) throw new AppError('Enter the cheque number.')
+  return parsed.data
+}
+
+export function createExpense(db: Database.Database, input: ExpenseInput, userId: number | null): Expense {
+  return expenses.insertExpense(db, parseExpense(db, input), userId)
+}
+
+export function updateExpense(db: Database.Database, id: number, input: ExpenseInput): Expense {
+  const existing = expenses.getExpense(db, id)
+  if (!existing) throw new AppError('Expense not found.')
+  return expenses.updateExpense(db, id, parseExpense(db, input, existing.categoryId))
+}
+
+export function deleteExpense(db: Database.Database, id: number): void {
+  if (!expenses.getExpense(db, id)) throw new AppError('Expense not found.')
+  expenses.deleteExpense(db, id)
 }

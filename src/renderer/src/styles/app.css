@@ -90,6 +90,12 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 .field-error { color: var(--danger); font-size: 11.5px; }
 .field.check { justify-content: flex-start; }
 .field.check input { margin-top: 5px; }
+.check-row { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 4px 0; }
+.check-option { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; }
+.check-option input { margin: 0; }
+.view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.view-switch button { border: 0; border-radius: 0; background: transparent; padding: 4px 10px; }
+.view-switch button.on { background: var(--accent-soft, #e8eefc); font-weight: 600; }
 .field.inline { flex-direction: row; align-items: center; gap: 6px; }
 .field.inline > span { white-space: nowrap; }
 .field.inline.grow { flex: 1 1 220px; max-width: 360px; }
@@ -330,6 +336,8 @@ table.grid.report th, table.grid.report td { padding: 4px 6px; }
 .pick-table td.check, .pick-table th.check { width: 28px; text-align: center; }
 .pick-table td.share input { width: 80px; text-align: right; }
 .summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.summary-strip.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+td.strong { font-weight: 600; }
 
 /* dd/mm/yyyy date boxes (same on every computer, unlike the browser's date picker) */
 input.date-input { width: 11ch; min-width: 110px; font-variant-numeric: tabular-nums; }
@@ -448,3 +456,38 @@ table.grid tbody tr.clickable:hover { background: var(--accent-soft); }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .investor-payments { margin-top: 18px; }
 .investor-payments h2 { margin: 0; font-size: 16px; }
+
+/* ---------- dashboard ---------- */
+.dashboard .page-head { align-items: center; }
+.dashboard .page-head .field.inline { margin: 0; }
+.dash-sub { margin: -6px 0 10px; }
+.dash-section { margin-bottom: 18px; }
+.dash-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.dash-head h2 { margin: 0; }
+.dash-grid { display: grid; gap: 12px; margin-bottom: 12px; }
+.dash-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dash-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dash-grid.cols-stock { grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); align-items: start; }
+.dash-stack { display: grid; gap: 12px; }
+.dash-card { padding: 14px 16px; }
+.dash-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.dash-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-left: 4px solid var(--border-strong); }
+.dash-tile strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.dash-tile.in { border-left-color: var(--ok); }
+.dash-tile.out { border-left-color: var(--accent); }
+.dash-tile.warn { border-left-color: var(--danger); }
+.dash-tile.warn strong { color: var(--danger); }
+.dash-lines { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dash-lines td, .dash-lines th { padding: 5px 0; border-bottom: 1px solid var(--border); text-align: left; }
+.dash-lines th { color: var(--muted); font-weight: 500; }
+.dash-lines tr:last-child td { border-bottom: 0; }
+.dash-lines .num { text-align: right; font-variant-numeric: tabular-nums; padding-left: 12px; white-space: nowrap; }
+.dash-lines tr.sub td { font-weight: 600; }
+.dash-lines .link-button { padding: 0; text-align: left; }
+.dash-net { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius); }
+.dash-net strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.dash-net.profit { background: #e7f4ec; color: var(--ok); }
+.dash-net.loss { background: var(--danger-soft); color: var(--danger); }
+@media (max-width: 1000px) {
+  .dash-grid.cols-2, .dash-grid.cols-3, .dash-grid.cols-stock { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { PARTY_TYPE_LABEL, type OutstandingRow, type PartyType } from '@shared/types'
+import { PARTY_TYPE_LABEL, PARTY_TYPES, partyTypesText, type LedgerView as Account, type OutstandingRow, type PartyType } from '@shared/types'
 import { call } from '../../api'
 import { useLoader } from '../../context'
 import { DateRange } from '../../components/inputs'
@@ -8,90 +8,124 @@ import { QualityCombobox } from '../../components/QualityCombobox'
 import { useFilters } from '../../hooks/usePagedList'
 import type { DataColumn } from '../../components/DataTable'
 import { partyLedgerDoc } from './docs'
+import { ALL_DATES } from './partyRows'
 import { PickList } from './PickList'
 import { ReportPage } from './ReportPage'
 
-/** Everything up to the end of time: the list shows each party's whole account. */
-const ALL_DATES = '9999-12-31'
-
 type PartyRow = OutstandingRow & { id: number }
 
-const columns: DataColumn<PartyRow>[] = [
-  { header: 'Party', type: 'text', value: (r) => r.name },
-  { header: 'Type', type: 'text', value: (r) => PARTY_TYPE_LABEL[r.type] },
-  { header: 'Phone', type: 'text', value: (r) => r.phone },
-  { header: 'Opening', type: 'balance', value: (r) => r.openingPaisa },
-  // Debit: sold to them, or paid to them. Credit: bought from them, or received from them.
-  { header: 'Total Debit', type: 'money', value: (r) => r.salesPaisa + r.paidPaisa },
-  { header: 'Total Credit', type: 'money', value: (r) => r.purchasesPaisa + r.receivedPaisa },
-  { header: 'Closing Balance', type: 'balance', value: (r) => r.balancePaisa }
-]
+/** One party's opening, debits, credits and balance: of one account, or all of them (null). */
+function amounts(r: PartyRow, account: Account): { opening: number; debit: number; credit: number; balance: number } {
+  switch (account) {
+    case 'supplier':
+      return { opening: r.openings.supplier, debit: r.paidPaisa, credit: r.purchasesPaisa, balance: r.balances.supplier }
+    case 'customer':
+      return { opening: r.openings.customer, debit: r.salesPaisa, credit: r.receivedPaisa, balance: r.balances.customer }
+    case 'investor':
+      return {
+        opening: r.openings.investor,
+        debit: r.investorPaidPaisa,
+        credit: r.investorReceivedPaisa + r.profitOwedPaisa,
+        balance: r.balances.investor
+      }
+    case 'broker':
+      return { opening: 0, debit: r.brokerPaidPaisa, credit: 0, balance: 0 }
+    default:
+      // Debit: sold to them, or paid to them. Credit: bought from them, received from them, or profit owed to them.
+      return {
+        opening: r.openingPaisa,
+        debit: r.salesPaisa + r.paidPaisa + r.investorPaidPaisa + r.brokerPaidPaisa,
+        credit: r.purchasesPaisa + r.receivedPaisa + r.investorReceivedPaisa + r.profitOwedPaisa,
+        balance: r.balancePaisa
+      }
+  }
+}
 
-/** Party Ledger: all suppliers and customers with their balances; click one to open its ledger. */
+function columnsFor(account: Account): DataColumn<PartyRow>[] {
+  const of = (r: PartyRow) => amounts(r, account)
+  return [
+    { header: 'Party', type: 'text', value: (r) => r.name },
+    { header: 'Type', type: 'text', value: (r) => partyTypesText(r.types) },
+    { header: 'Phone', type: 'text', value: (r) => r.phone },
+    { header: 'Opening', type: 'balance', value: (r) => of(r).opening },
+    { header: 'Total Debit', type: 'money', value: (r) => of(r).debit },
+    { header: 'Total Credit', type: 'money', value: (r) => of(r).credit },
+    { header: account ? 'Closing Balance' : 'Closing Balance (all accounts)', type: 'balance', value: (r) => of(r).balance }
+  ]
+}
+
+/** Party Ledger: every party with its balance; click one to open its ledger. */
 export function PartyLedgerPage(): ReactNode {
-  const [party, setParty] = useState<{ id: number; name: string } | null>(null)
+  const [party, setParty] = useState<{ row: PartyRow; account: Account } | null>(null)
   return party ? (
-    <LedgerView key={party.id} partyId={party.id} onBack={() => setParty(null)} />
+    <LedgerView key={party.row.id} party={party.row} account={party.account} onBack={() => setParty(null)} />
   ) : (
-    <PartyList onOpen={(r) => setParty({ id: r.id, name: r.name })} />
+    <PartyList onOpen={(row, account) => setParty({ row, account })} />
   )
 }
 
-function PartyList(props: { onOpen: (r: PartyRow) => void }): ReactNode {
+function PartyList(props: { onOpen: (r: PartyRow, account: Account) => void }): ReactNode {
+  // a type picked: those parties, with that account's figures; All: every party, all accounts together
   const [type, setType] = useState<'' | PartyType>('')
+  const account: Account = type || null
   const list = useLoader(
-    async () =>
-      (await call('reports.outstanding', { asOf: ALL_DATES })).rows
-        .filter((r) => r.type !== 'investor')
-        .map((r): PartyRow => ({ ...r, id: r.partyId })),
+    async () => (await call('reports.outstanding', { asOf: ALL_DATES })).rows.map((r): PartyRow => ({ ...r, id: r.partyId })),
     []
   )
+  const sum = (rows: PartyRow[], k: 'debit' | 'credit' | 'balance'): number => rows.reduce((n, r) => n + amounts(r, account)[k], 0)
   return (
     <PickList
       title="Party Ledger"
       rows={list.data}
       loading={list.loading}
       error={list.error}
-      columns={columns}
+      columns={columnsFor(account)}
       text={(r) => `${r.name} ${r.phone ?? ''}`}
-      onOpen={props.onOpen}
+      onOpen={(r) => props.onOpen(r, account)}
       searchPlaceholder="Name or phone"
-      emptyText="No suppliers or customers yet"
-      keep={type ? (r) => r.type === type : undefined}
+      emptyText="No parties yet"
+      keep={type ? (r) => r.types.includes(type) : undefined}
       extra={
-        <label className="field inline">
+        <label className="field inline" title="A type shows that account's balance; All shows each party's accounts together">
           <span>Type</span>
           <select value={type} onChange={(e) => setType(e.target.value as '' | PartyType)}>
-            <option value="">All</option>
-            <option value="supplier">{PARTY_TYPE_LABEL.supplier}</option>
-            <option value="customer">{PARTY_TYPE_LABEL.customer}</option>
-            <option value="both">{PARTY_TYPE_LABEL.both}</option>
+            <option value="">All (all accounts together)</option>
+            {PARTY_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {PARTY_TYPE_LABEL[t]}s
+              </option>
+            ))}
           </select>
         </label>
       }
       totals={(rows) => ({
         0: `Total (${rows.length})`,
-        4: rows.reduce((n, r) => n + r.salesPaisa + r.paidPaisa, 0),
-        5: rows.reduce((n, r) => n + r.purchasesPaisa + r.receivedPaisa, 0)
+        4: sum(rows, 'debit'),
+        5: sum(rows, 'credit'),
+        6: sum(rows, 'balance')
       })}
     />
   )
 }
 
-function LedgerView(props: { partyId: number; onBack: () => void }): ReactNode {
+function LedgerView(props: { party: PartyRow; account: Account; onBack: () => void }): ReactNode {
   const filters = useFilters({ from: '', to: '', qualityId: null as number | null })
   const { from, to, qualityId } = filters.applied
+  const types = props.party.types
+  // one account (as picked on the list, or the party's only one), or all of them together
+  const [account, setAccount] = useState<Account>(props.account ?? (types.length === 1 ? types[0]! : null))
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
 
   return (
     <ReportPage
       title="Party Ledger"
       back={{ label: 'Back to all parties', onClick: props.onBack }}
-      deps={[props.partyId, from, to, qualityId]}
+      deps={[props.party.id, account, from, to, qualityId]}
       build={async () =>
         partyLedgerDoc(
           await call('reports.partyLedger', {
-            partyId: props.partyId,
+            partyId: props.party.id,
+            account: account ?? undefined,
             from: from || undefined,
             to: to || undefined,
             qualityId: qualityId ?? undefined
@@ -99,6 +133,20 @@ function LedgerView(props: { partyId: number; onBack: () => void }): ReactNode {
         )
       }
       filters={
+        <>
+        {types.length > 1 && (
+          <label className="field inline">
+            <span>Account</span>
+            <select value={account ?? ''} onChange={(e) => setAccount((e.target.value || null) as Account)}>
+              <option value="">All accounts together</option>
+              {types.map((t) => (
+                <option key={t} value={t}>
+                  As {PARTY_TYPE_LABEL[t].toLowerCase()}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <DateRange
             from={filters.draft.from}
@@ -116,6 +164,7 @@ function LedgerView(props: { partyId: number; onBack: () => void }): ReactNode {
             />
           </label>
         </FiltersButton>
+        </>
       }
     />
   )

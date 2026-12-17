@@ -4,27 +4,19 @@
  */
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { accountFor, partyInput, type TestType } from './partyInput'
 import { configure, migrate, SCHEMA_VERSION } from '../src/main/db/migrate'
 import * as records from '../src/main/services/records'
 import * as reports from '../src/main/services/reports'
 import { getSettings, saveSettings } from '../src/main/db/repos/settings'
 import { listEntries } from '../src/main/db/repos/entries'
-import type { PartyInput, TradeEntryInput } from '@shared/types'
+import type { TradeEntryInput } from '@shared/types'
 
 let db: Database.Database
 let defaultQuality: number
 
-const party = (name: string, type: PartyInput['type'], opening = 0, side: 'Dr' | 'Cr' = 'Dr'): number =>
-  records.createParty(db, {
-    name,
-    type,
-    phone: null,
-    address: null,
-    ntnGst: null,
-    openingBalancePaisa: opening,
-    openingSide: side,
-    isActive: true
-  }).id
+const party = (name: string, type: TestType, opening = 0, side: 'Dr' | 'Cr' = 'Dr'): number =>
+  records.createParty(db, partyInput(name, type, opening, side)).id
 
 const entry = (kind: 'sale' | 'purchase', partyId: number, date: string, over: Partial<TradeEntryInput> = {}) =>
   records.createEntry(
@@ -51,7 +43,7 @@ const entry = (kind: 'sale' | 'purchase', partyId: number, date: string, over: P
 const pay = (direction: 'received' | 'paid', partyId: number, date: string, amountPaisa: number) =>
   records.createPayment(
     db,
-    { direction, date, partyId, amountPaisa, mode: 'cash', reference: null, againstLotNo: null, remarks: null },
+    { direction, account: accountFor(db, partyId), date, partyId, amountPaisa, mode: 'cash', reference: null, againstLotNo: null, remarks: null },
     null
   )
 

@@ -99,7 +99,11 @@ function Register(props: {
           quality ? `Quality: ${quality.name}` : '',
           paid === 'full' ? `${paidWord} in full only` : paid === 'notFull' ? `Not ${paidWord.toLowerCase()} in full only` : ''
         ].filter(Boolean)
-        return registerDoc(kind, entries, from || null, to || null, text)
+        return registerDoc(kind, entries, from || null, to || null, text, {
+          party: party?.name ?? null,
+          lot: lot || null,
+          quality: quality?.name ?? null
+        })
       }}
       filters={
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>

@@ -1,9 +1,20 @@
 export type Role = 'admin' | 'user'
-export type PartyType = 'supplier' | 'customer' | 'both' | 'investor'
+/** What a party is to the business. A party can be several of these, except a broker (alone). */
+export type PartyType = 'supplier' | 'customer' | 'investor' | 'broker'
 export type Side = 'Dr' | 'Cr'
 export type TradeKind = 'purchase' | 'sale'
 export type PaymentDirection = 'received' | 'paid'
 export type PaymentMode = 'cash' | 'bank' | 'cheque' | 'online'
+/**
+ * Which of the party's accounts a payment belongs to, decided by where it is recorded:
+ * Payments Received / Paid = 'trade' (customer / supplier), Investors = 'investor', Brokers = 'broker'.
+ */
+export type PaymentAccount = 'trade' | 'investor' | 'broker'
+/** The accounts that carry a balance of their own. A broker's payments are expenses (brokerage). */
+export type AccountType = 'supplier' | 'customer' | 'investor'
+
+export const PARTY_TYPES: PartyType[] = ['supplier', 'customer', 'investor', 'broker']
+export const ACCOUNT_TYPES: AccountType[] = ['supplier', 'customer', 'investor']
 
 export const PAYMENT_MODES: PaymentMode[] = ['cash', 'bank', 'cheque', 'online']
 export const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
@@ -16,9 +27,24 @@ export const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
 export const PARTY_TYPE_LABEL: Record<PartyType, string> = {
   supplier: 'Supplier',
   customer: 'Customer',
-  both: 'Both',
-  investor: 'Investor'
+  investor: 'Investor',
+  broker: 'Broker'
 }
+
+export const PAYMENT_ACCOUNT_LABEL: Record<PaymentAccount, string> = {
+  trade: 'Trade',
+  investor: 'Investor',
+  broker: 'Broker'
+}
+
+/** "Supplier + Investor" */
+export function partyTypesText(types: PartyType[]): string {
+  return PARTY_TYPES.filter((t) => types.includes(t))
+    .map((t) => PARTY_TYPE_LABEL[t])
+    .join(' + ')
+}
+
+export const hasType = (p: { types: PartyType[] }, t: PartyType): boolean => p.types.includes(t)
 
 /** 100% in basis points: an investor's share of a purchase is 1..10000 */
 export const FULL_SHARE_BP = 10000
@@ -40,15 +66,23 @@ export interface AuthStatus {
   locked: boolean
 }
 
+export interface PartyOpening {
+  amountPaisa: number
+  side: Side
+}
+
+/** The opening balance of each account a party has; an account without one starts at 0. */
+export type Openings = Partial<Record<AccountType, PartyOpening>>
+
 export interface Party {
   id: number
   name: string
-  type: PartyType
+  /** at least one; a broker is only a broker */
+  types: PartyType[]
   phone: string | null
   address: string | null
   ntnGst: string | null
-  openingBalancePaisa: number
-  openingSide: Side
+  openings: Openings
   isActive: boolean
 }
 
@@ -122,30 +156,41 @@ export const MAX_PERCENT_BP = 100000
 
 export interface PaymentInput {
   direction: PaymentDirection
+  /** omitted = 'trade' */
+  account?: PaymentAccount
   date: string
   partyId: number
   amountPaisa: number
   mode: PaymentMode
   reference: string | null
+  /** trade payments only */
   againstLotNo: number | null
-  /** the "For" line on investor payments */
+  /** remarks; on investor payments the "Received for" line */
   remarks: string | null
   /**
    * Optional percent, in basis points: of the party's total for `againstLotNo`, or of the
    * investor's received payment `againstPaymentId`. Stored as entered; the amount is what counts.
    */
   percentBp?: number | null
-  /** Paid to an investor against one of their earlier received payments. */
+  /** Paid to an investor for one of their "Received for" payments. */
   againstPaymentId?: number | null
+}
+
+/** The investor's received payment a paid payment or profit owed is for. */
+export interface ReceivedForRef {
+  date: string
+  amountPaisa: number
+  remarks: string | null
 }
 
 export interface Payment extends PaymentInput {
   id: number
+  account: PaymentAccount
   partyName: string
   percentBp: number | null
   againstPaymentId: number | null
-  /** the received payment this one is against, for showing "10% of Rs 500,000 (10/11/2026)" */
-  againstPayment: { date: string; amountPaisa: number; remarks: string | null } | null
+  /** the received payment this one is for, for showing "10% of Rs 500,000 (10/11/2026)" */
+  againstPayment: ReceivedForRef | null
   /** payments with this party against this lot, in this direction, cover the party's total on it */
   lotPaidInFull: boolean
   createdAt: string
@@ -160,6 +205,79 @@ export interface LotTotal {
   paidPaisa: number
 }
 
+/* ---------- Investors: profit owed ---------- */
+
+/** Profit owed to an investor (not a payment): adds to what we owe them. */
+export interface InvestorProfitInput {
+  date: string
+  investorId: number
+  amountPaisa: number
+  /** optional percent of the received payment `againstPaymentId`, in basis points */
+  percentBp?: number | null
+  /** the investor's "Received for" payment this profit is on (optional) */
+  againstPaymentId?: number | null
+  remarks: string | null
+}
+
+export interface InvestorProfit extends InvestorProfitInput {
+  id: number
+  investorName: string
+  percentBp: number | null
+  againstPaymentId: number | null
+  againstPayment: ReceivedForRef | null
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * One payment received from an investor ("Received for"), with the profit owed on it and what has
+ * been paid for it. Left to pay = received + profit owed − paid.
+ */
+export interface ReceivedForRow {
+  paymentId: number
+  date: string
+  remarks: string | null
+  receivedPaisa: number
+  profitOwedPaisa: number
+  paidPaisa: number
+  leftPaisa: number
+}
+
+/* ---------- Expenses ---------- */
+
+export interface ExpenseCategory {
+  id: number
+  name: string
+  isActive: boolean
+  /** number of expenses in this category */
+  expenseCount: number
+}
+
+export interface ExpenseInput {
+  date: string
+  categoryId: number
+  amountPaisa: number
+  mode: PaymentMode
+  reference: string | null
+  remarks: string | null
+}
+
+export interface Expense extends ExpenseInput {
+  id: number
+  categoryName: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ExpenseFilter {
+  from?: string
+  to?: string
+  categoryId?: number
+  mode?: PaymentMode
+  /** part of the remarks or reference */
+  search?: string
+}
+
 export interface Settings {
   businessName: string
   businessAddress: string
@@ -167,6 +285,9 @@ export interface Settings {
   defaultGstBp: number
   idleLockMinutes: number
   reportPaper: 'A4' | 'Legal'
+  /** money in hand and in the bank before the first record: used by the Cash & Bank Book only */
+  openingCashPaisa: number
+  openingBankPaisa: number
 }
 
 export interface EntryFilter {
@@ -188,6 +309,8 @@ export interface EntryFilter {
 
 export interface PaymentFilter {
   direction?: PaymentDirection
+  /** omitted = every account */
+  account?: PaymentAccount
   from?: string
   to?: string
   partyId?: number
@@ -235,6 +358,7 @@ export interface PaymentTotals {
 }
 
 export interface PartyFilter {
+  /** parties that have this type (among others) */
   type?: PartyType
   /** part of the name or phone */
   search?: string
@@ -249,8 +373,13 @@ export interface QualityFilter {
 
 /* ---------- Reports ---------- */
 
+/** A party's ledger: every account together (null), or one account; 'broker' = its payments. */
+export type LedgerView = AccountType | 'broker' | null
+
 export interface PartyLedgerReport {
   party: Party
+  /** which account the ledger shows; null = all of the party's accounts together */
+  account: LedgerView
   /** null = no limit on that side */
   from: string | null
   to: string | null
@@ -275,18 +404,33 @@ export interface PaymentsLedgerReport {
   totalPaidPaisa: number
 }
 
+/** Signed amounts by account (+ Dr, − Cr). */
+export type AccountAmounts = Record<AccountType, number>
+
 export interface OutstandingRow {
   partyId: number
   name: string
-  type: PartyType
+  types: PartyType[]
   phone: string | null
-  /** signed: + Dr, − Cr */
+  /** signed opening of each account (+ Dr, − Cr) */
+  openings: AccountAmounts
+  /** all accounts' openings together */
   openingPaisa: number
   salesPaisa: number
   purchasesPaisa: number
+  /** trade payments (Payments Received / Paid) */
   receivedPaisa: number
   paidPaisa: number
-  /** signed: + Dr (receivable), − Cr (payable) */
+  /** investor account: capital received, profit owed, paid to them, and their share of purchases */
+  investorReceivedPaisa: number
+  profitOwedPaisa: number
+  investorPaidPaisa: number
+  investedPaisa: number
+  /** paid to a broker (brokerage: an expense, no balance) */
+  brokerPaidPaisa: number
+  /** signed balance of each account: supplier, customer, investor (+ Dr receivable, − Cr payable) */
+  balances: AccountAmounts
+  /** all accounts together */
   balancePaisa: number
 }
 
@@ -294,7 +438,7 @@ export interface OutstandingRow {
 export interface QualityBillingRow {
   partyId: number
   name: string
-  type: PartyType
+  types: PartyType[]
   phone: string | null
   salesNetMetersCm: number
   salesExGstPaisa: number
@@ -306,7 +450,7 @@ export interface QualityBillingRow {
 
 /**
  * How many purchases, sales and payments each party has (every date). The party lists on
- * Purchases, Sales, Payments and the registers show it beside the party's balance.
+ * Purchases, Sales, Payments, Investors, Brokers and the registers show it beside the balance.
  */
 export interface PartyActivity {
   partyId: number
@@ -314,11 +458,22 @@ export interface PartyActivity {
   purchaseNetMetersCm: number
   saleCount: number
   saleNetMetersCm: number
+  /** trade payments */
   receivedCount: number
   /** null = nothing received yet */
   lastReceivedDate: string | null
   paidCount: number
   lastPaidDate: string | null
+  /** investor payments either way, and profit owed records */
+  investorPaymentCount: number
+  profitCount: number
+  /** purchases the investor has a share in */
+  investmentCount: number
+  brokerPaidCount: number
+  lastBrokerPaidDate: string | null
+  /** every payment either way, any account */
+  allPaymentCount: number
+  lastPaymentDate: string | null
 }
 
 export interface OutstandingReport {
@@ -359,8 +514,8 @@ export interface InvestmentRow {
 
 /**
  * Investor statement. Purchases are what the investor's money funded (they don't change the
- * balance); the balance is the investor's account: opening + paid to them − received from them
- * (negative = Cr = we owe the investor).
+ * balance); the balance is the investor's account: opening + paid to them − received from them −
+ * profit owed to them (negative = Cr = we owe the investor).
  */
 export interface InvestorReport {
   investor: Party
@@ -369,15 +524,176 @@ export interface InvestorReport {
   to: string | null
   purchases: InvestmentRow[]
   investedPaisa: number
+  /** the investor account's payments in the period */
   payments: Payment[]
-  /** signed (+ Dr, − Cr): opening balance plus payments before `from` */
+  profits: InvestorProfit[]
+  /** every "Received for" (all dates), with profit owed and paid for each */
+  receivedFor: ReceivedForRow[]
+  /** signed (+ Dr, − Cr): opening balance plus everything before `from` */
   openingPaisa: number
   /** capital received from the investor in the period */
   receivedPaisa: number
-  /** returns / profit paid to the investor in the period */
+  /** profit owed to the investor in the period */
+  profitOwedPaisa: number
+  /** paid to the investor in the period */
   paidPaisa: number
   /** signed balance at `to` */
   closingPaisa: number
+}
+
+/* ---------- Financial statements ---------- */
+
+/** One lot's unsold cloth: purchased net meters − sold meters, at the lot's purchase rate (w/o GST). */
+export interface StockLine {
+  lotNo: number
+  purchasedNetCm: number
+  soldCm: number
+  remainingCm: number
+  /** purchases of the lot without GST */
+  costPaisa: number
+  valuePaisa: number
+}
+
+export interface ProfitLossReport {
+  from: string | null
+  to: string | null
+  /** without GST */
+  salesPaisa: number
+  openingStockPaisa: number
+  purchasesPaisa: number
+  closingStockPaisa: number
+  /** opening stock + purchases − closing stock */
+  costOfSalesPaisa: number
+  grossProfitPaisa: number
+  expenses: { name: string; amountPaisa: number }[]
+  expensesPaisa: number
+  brokeragePaisa: number
+  investorProfitPaisa: number
+  netProfitPaisa: number
+}
+
+export interface BalanceSheetReport {
+  asOf: string
+  stockPaisa: number
+  stock: StockLine[]
+  receivableFromCustomersPaisa: number
+  advancesToSuppliersPaisa: number
+  dueFromInvestorsPaisa: number
+  gstRecoverablePaisa: number
+  payableToSuppliersPaisa: number
+  advancesFromCustomersPaisa: number
+  investorFundsPaisa: number
+  gstPayablePaisa: number
+  totalAssetsPaisa: number
+  totalLiabilitiesPaisa: number
+  /** assets − liabilities: cash, bank and the owner's capital are not recorded, so this is shown as one figure */
+  balancingPaisa: number
+}
+
+export interface TrialBalanceLine {
+  group: string
+  account: string
+  debitPaisa: number
+  creditPaisa: number
+}
+
+export interface TrialBalanceReport {
+  asOf: string
+  lines: TrialBalanceLine[]
+  totalDebitPaisa: number
+  totalCreditPaisa: number
+}
+
+export type CashBookKind = 'all' | 'cash' | 'bank'
+
+export interface CashBookRow {
+  date: string
+  source: 'payment' | 'expense'
+  id: number
+  description: string
+  mode: PaymentMode
+  reference: string | null
+  inPaisa: number
+  outPaisa: number
+  balancePaisa: number
+}
+
+export interface CashBookReport {
+  from: string | null
+  to: string | null
+  book: CashBookKind
+  openingPaisa: number
+  rows: CashBookRow[]
+  totalInPaisa: number
+  totalOutPaisa: number
+  closingPaisa: number
+}
+
+export interface GstMonth {
+  /** 'YYYY-MM' */
+  month: string
+  salesExGstPaisa: number
+  outputGstPaisa: number
+  purchasesExGstPaisa: number
+  inputGstPaisa: number
+  /** output − input: + payable, − recoverable */
+  netPaisa: number
+}
+
+export interface GstSummaryReport {
+  from: string | null
+  to: string | null
+  months: GstMonth[]
+  totals: Omit<GstMonth, 'month'>
+}
+
+/** A party on the dashboard's top lists: what it owes us, or we owe it, on one account. */
+export interface DashboardParty {
+  partyId: number
+  name: string
+  amountPaisa: number
+}
+
+/** Unsold cloth of one quality ("No quality" for entries without one), at its lots' cost. */
+export interface QualityStock {
+  quality: string
+  remainingCm: number
+  valuePaisa: number
+}
+
+/** The home page: profit, balances and stock as of a date. */
+export interface DashboardReport {
+  asOf: string
+  /** from the 1st of asOf's month, and from the start of its financial year (1 July), to asOf */
+  month: ProfitLossReport
+  year: ProfitLossReport
+  /** as on the Balance Sheet */
+  receivablePaisa: number
+  payablePaisa: number
+  investorsPaisa: number
+  /** the five largest each way */
+  topReceivable: DashboardParty[]
+  topPayable: DashboardParty[]
+  topInvestors: DashboardParty[]
+  /** as in the Cash & Bank Book (from the opening in Settings); negative = overdrawn */
+  cashPaisa: number
+  bankPaisa: number
+  /** output − input GST: positive = payable, negative = recoverable */
+  gstNetPaisa: number
+  stockCm: number
+  stockPaisa: number
+  /** largest value first; adds up to stockCm / stockPaisa */
+  stockByQuality: QualityStock[]
+}
+
+export interface ExpenseReport {
+  from: string | null
+  to: string | null
+  /** set when filtered to one category */
+  categoryName: string | null
+  byCategory: { name: string; count: number; amountPaisa: number }[]
+  expenses: Expense[]
+  totalPaisa: number
 }
 
 export interface BackupResult {

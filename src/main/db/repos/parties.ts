@@ -1,50 +1,70 @@
 import type Database from 'better-sqlite3'
-import type { PageOf, PageQuery, Party, PartyFilter, PartyInput, PartyType, Side } from '@shared/types'
+import { PARTY_TYPES } from '@shared/types'
+import type { AccountType, Openings, PageOf, PageQuery, Party, PartyFilter, PartyInput, PartyType, Side } from '@shared/types'
 import { cleanPageQuery } from '@shared/validation'
 
 interface PartyRow {
   id: number
   name: string
-  type: PartyType
+  is_supplier: number
+  is_customer: number
+  is_investor: number
+  is_broker: number
   phone: string | null
   address: string | null
   ntn_gst: string | null
-  opening_balance_paisa: number
-  opening_side: Side
   is_active: number
 }
 
-export const mapParty = (r: PartyRow): Party => ({
-  id: r.id,
-  name: r.name,
-  type: r.type,
-  phone: r.phone,
-  address: r.address,
-  ntnGst: r.ntn_gst,
-  openingBalancePaisa: r.opening_balance_paisa,
-  openingSide: r.opening_side,
-  isActive: r.is_active === 1
-})
+/** The column that marks a type; `t` is always one of PARTY_TYPES, never text from outside. */
+export const typeColumn = (t: PartyType): string => {
+  if (!PARTY_TYPES.includes(t)) throw new Error(`Unknown party type ${String(t)}`)
+  return `is_${t}`
+}
 
-/**
- * usage 'supplier' → suppliers + both; 'customer' → customers + both; 'investor' → investors.
- * includeInvestors adds investors to a supplier/customer list (payments go both ways with them).
- */
-export function listParties(
-  db: Database.Database,
-  opts: { usage?: 'supplier' | 'customer' | 'investor'; includeInvestors?: boolean; includeInactive?: boolean } = {}
-): Party[] {
-  const where: string[] = []
-  const params: unknown[] = []
-  if (opts.usage === 'investor') {
-    where.push("type = 'investor'")
-  } else if (opts.usage) {
-    where.push(opts.includeInvestors ? "type IN (?, 'both', 'investor')" : "type IN (?, 'both')")
-    params.push(opts.usage)
+const typesOf = (r: PartyRow): PartyType[] => PARTY_TYPES.filter((t) => r[`is_${t}` as keyof PartyRow] === 1)
+
+/** Openings of the given parties (all when `ids` is null), by party id. */
+function openingsOf(db: Database.Database, ids: number[] | null): Map<number, Openings> {
+  const rows = (
+    ids === null
+      ? db.prepare('SELECT party_id, account, amount_paisa, side FROM party_openings').all()
+      : ids.length === 0
+        ? []
+        : db
+            .prepare(`SELECT party_id, account, amount_paisa, side FROM party_openings WHERE party_id IN (${ids.map(() => '?').join(',')})`)
+            .all(...ids)
+  ) as { party_id: number; account: AccountType; amount_paisa: number; side: Side }[]
+  const map = new Map<number, Openings>()
+  for (const r of rows) {
+    const o = map.get(r.party_id) ?? {}
+    o[r.account] = { amountPaisa: r.amount_paisa, side: r.side }
+    map.set(r.party_id, o)
   }
+  return map
+}
+
+const mapRows = (db: Database.Database, rows: PartyRow[], all = false): Party[] => {
+  const openings = openingsOf(db, all ? null : rows.map((r) => r.id))
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    types: typesOf(r),
+    phone: r.phone,
+    address: r.address,
+    ntnGst: r.ntn_gst,
+    openings: openings.get(r.id) ?? {},
+    isActive: r.is_active === 1
+  }))
+}
+
+/** Parties of one type (`usage`), or all; active only unless includeInactive. By name. */
+export function listParties(db: Database.Database, opts: { usage?: PartyType; includeInactive?: boolean } = {}): Party[] {
+  const where: string[] = []
+  if (opts.usage) where.push(`${typeColumn(opts.usage)} = 1`)
   if (!opts.includeInactive) where.push('is_active = 1')
   const sql = `SELECT * FROM parties ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY name`
-  return (db.prepare(sql).all(...params) as PartyRow[]).map(mapParty)
+  return mapRows(db, db.prepare(sql).all() as PartyRow[], !opts.usage)
 }
 
 /** One batch of parties by name (A→Z for 'asc'), filtered by type, name/phone and active. */
@@ -52,10 +72,7 @@ export function listPartiesPage(db: Database.Database, f: PartyFilter & Partial<
   const q = cleanPageQuery(f)
   const where: string[] = []
   const params: Record<string, unknown> = {}
-  if (f.type) {
-    where.push('type = @type')
-    params.type = f.type
-  }
+  if (f.type) where.push(`${typeColumn(f.type)} = 1`)
   if (!f.includeInactive) where.push('is_active = 1')
   const search = f.search?.trim().toLowerCase()
   if (search) {
@@ -68,72 +85,90 @@ export function listPartiesPage(db: Database.Database, f: PartyFilter & Partial<
   const rows = db
     .prepare(`SELECT * FROM parties ${w} ORDER BY name COLLATE NOCASE ${dir}, id ${dir} LIMIT @limit OFFSET @offset`)
     .all({ ...params, limit: q.pageSize, offset: q.offset }) as PartyRow[]
-  return { rows: rows.map(mapParty), total, page: q.page, pageSize: q.pageSize, totals: null }
+  return { rows: mapRows(db, rows), total, page: q.page, pageSize: q.pageSize, totals: null }
 }
 
 export function getParty(db: Database.Database, id: number): Party | null {
   const r = db.prepare('SELECT * FROM parties WHERE id = ?').get(id) as PartyRow | undefined
-  return r ? mapParty(r) : null
+  return r ? mapRows(db, [r])[0]! : null
 }
 
 export function findPartyByName(db: Database.Database, name: string): Party | null {
   const r = db.prepare('SELECT * FROM parties WHERE name = ?').get(name) as PartyRow | undefined
-  return r ? mapParty(r) : null
+  return r ? mapRows(db, [r])[0]! : null
+}
+
+const flags = (p: PartyInput): Record<string, number> => ({
+  sup: p.types.includes('supplier') ? 1 : 0,
+  cus: p.types.includes('customer') ? 1 : 0,
+  inv: p.types.includes('investor') ? 1 : 0,
+  bro: p.types.includes('broker') ? 1 : 0
+})
+
+function saveOpenings(db: Database.Database, id: number, openings: Openings): void {
+  db.prepare('DELETE FROM party_openings WHERE party_id = ?').run(id)
+  const ins = db.prepare('INSERT INTO party_openings (party_id, account, amount_paisa, side) VALUES (?, ?, ?, ?)')
+  for (const [account, o] of Object.entries(openings)) {
+    if (o && o.amountPaisa > 0) ins.run(id, account, o.amountPaisa, o.side)
+  }
 }
 
 export function insertParty(db: Database.Database, p: PartyInput): Party {
-  const info = db
-    .prepare(
-      `INSERT INTO parties (name, type, phone, address, ntn_gst, opening_balance_paisa, opening_side, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(p.name, p.type, p.phone, p.address, p.ntnGst, p.openingBalancePaisa, p.openingSide, p.isActive ? 1 : 0)
-  return getParty(db, Number(info.lastInsertRowid))!
+  return db.transaction(() => {
+    const info = db
+      .prepare(
+        `INSERT INTO parties (name, is_supplier, is_customer, is_investor, is_broker, phone, address, ntn_gst, is_active)
+         VALUES (@name, @sup, @cus, @inv, @bro, @phone, @address, @ntnGst, @active)`
+      )
+      .run({ ...flags(p), name: p.name, phone: p.phone, address: p.address, ntnGst: p.ntnGst, active: p.isActive ? 1 : 0 })
+    const id = Number(info.lastInsertRowid)
+    saveOpenings(db, id, p.openings)
+    return getParty(db, id)!
+  })()
 }
 
 export function updateParty(db: Database.Database, id: number, p: PartyInput): Party {
-  db.prepare(
-    `UPDATE parties SET name=?, type=?, phone=?, address=?, ntn_gst=?, opening_balance_paisa=?, opening_side=?,
-       is_active=?, updated_at=datetime('now','localtime') WHERE id=?`
-  ).run(p.name, p.type, p.phone, p.address, p.ntnGst, p.openingBalancePaisa, p.openingSide, p.isActive ? 1 : 0, id)
-  return getParty(db, id)!
+  return db.transaction(() => {
+    db.prepare(
+      `UPDATE parties SET name=@name, is_supplier=@sup, is_customer=@cus, is_investor=@inv, is_broker=@bro, phone=@phone,
+         address=@address, ntn_gst=@ntnGst, is_active=@active, updated_at=datetime('now','localtime') WHERE id=@id`
+    ).run({ ...flags(p), id, name: p.name, phone: p.phone, address: p.address, ntnGst: p.ntnGst, active: p.isActive ? 1 : 0 })
+    saveOpenings(db, id, p.openings)
+    return getParty(db, id)!
+  })()
 }
 
 export function deleteParty(db: Database.Database, id: number): void {
   db.prepare('DELETE FROM parties WHERE id = ?').run(id)
 }
 
+/** What a party has records as: a type with records can't be unticked. */
 export interface PartyUsage {
+  /** purchases, or payments paid on the trade account */
   asSupplier: boolean
+  /** sales, or payments received on the trade account */
   asCustomer: boolean
-  /** has purchases or sales of its own */
-  hasTrades: boolean
-  hasPayments: boolean
-  /** has a share in at least one purchase */
-  hasInvestments: boolean
+  /** investor payments, profit owed, or a share in a purchase */
+  asInvestor: boolean
+  /** payments to the broker */
+  asBroker: boolean
   any: boolean
 }
 
-/** What a party has been used for: drives which type changes are allowed. */
 export function partyUsage(db: Database.Database, id: number): PartyUsage {
   const r = db
     .prepare(
       `SELECT
          EXISTS(SELECT 1 FROM trade_entries WHERE party_id=@id AND kind='purchase')
-           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND direction='paid') AS asSupplier,
+           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='trade' AND direction='paid') AS sup,
          EXISTS(SELECT 1 FROM trade_entries WHERE party_id=@id AND kind='sale')
-           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND direction='received') AS asCustomer,
-         EXISTS(SELECT 1 FROM trade_entries WHERE party_id=@id) AS hasTrades,
-         EXISTS(SELECT 1 FROM payments WHERE party_id=@id) AS hasPayments,
-         EXISTS(SELECT 1 FROM purchase_investors WHERE investor_id=@id) AS hasInvestments`
+           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='trade' AND direction='received') AS cus,
+         EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='investor')
+           OR EXISTS(SELECT 1 FROM investor_profits WHERE investor_id=@id)
+           OR EXISTS(SELECT 1 FROM purchase_investors WHERE investor_id=@id) AS inv,
+         EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='broker') AS bro`
     )
-    .get({ id }) as { asSupplier: number; asCustomer: number; hasTrades: number; hasPayments: number; hasInvestments: number }
-  const usage = {
-    asSupplier: r.asSupplier === 1,
-    asCustomer: r.asCustomer === 1,
-    hasTrades: r.hasTrades === 1,
-    hasPayments: r.hasPayments === 1,
-    hasInvestments: r.hasInvestments === 1
-  }
-  return { ...usage, any: usage.hasTrades || usage.hasPayments || usage.hasInvestments }
+    .get({ id }) as { sup: number; cus: number; inv: number; bro: number }
+  const usage = { asSupplier: r.sup === 1, asCustomer: r.cus === 1, asInvestor: r.inv === 1, asBroker: r.bro === 1 }
+  return { ...usage, any: usage.asSupplier || usage.asCustomer || usage.asInvestor || usage.asBroker }
 }

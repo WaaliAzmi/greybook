@@ -11,7 +11,7 @@ import {
   parsePercent,
   toEditText
 } from '@shared/money'
-import { FULL_SHARE_BP, type Party, type Quality, type TradeEntry, type TradeEntryInput, type TradeKind } from '@shared/types'
+import { FULL_SHARE_BP, PARTY_TYPE_LABEL, PARTY_TYPES, partyTypesText, type Party, type Quality, type TradeEntry, type TradeEntryInput, type TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { isIsoDate } from '@shared/dates'
 import { call, errorText } from '../../api'
@@ -209,29 +209,33 @@ export function TradeEntryForm(props: {
     setBusy(true)
     setFormError(null)
     try {
-      // a supplier on a sale (or a customer on a purchase): ask, then make the party "Both"
+      // a party without this type (a supplier on a sale, an investor on a purchase): ask, then add the type
       const party = props.parties.find((p) => p.id === input.partyId)
       const side = isSale ? 'customer' : 'supplier'
-      if (party && party.type !== side && party.type !== 'both' && party.type !== 'investor') {
+      if (party && !party.types.includes(side)) {
+        if (party.types.includes('broker')) {
+          setFormError(`${party.name} is a broker. A broker cannot be on a ${noun.toLowerCase()}; pick another party.`)
+          return
+        }
+        const label = PARTY_TYPE_LABEL[side]
         const ok = await confirm({
           title: `Make ${party.name} a ${side} too?`,
-          message: `${party.name} is set up as a ${party.type}. To use it on this ${noun.toLowerCase()}, it will be changed to "Both" (buys and sells). Its existing entries and balance stay as they are.`,
-          confirmLabel: 'Make Both and save'
+          message: `${party.name} is set up as ${partyTypesText(party.types)}. To use it on this ${noun.toLowerCase()}, "${label}" will be added to its types. It keeps a separate ${side} balance; its existing entries and balances stay as they are.`,
+          confirmLabel: `Add ${label} and save`
         })
         if (!ok) return
         await call('parties.update', {
           id: party.id,
           name: party.name,
-          type: 'both',
+          types: PARTY_TYPES.filter((t) => t === side || party.types.includes(t)),
           phone: party.phone,
           address: party.address,
           ntnGst: party.ntnGst,
-          openingBalancePaisa: party.openingBalancePaisa,
-          openingSide: party.openingSide,
+          openings: party.openings,
           isActive: party.isActive
         })
         props.onPartyChanged?.()
-        toast(`${party.name} is now "Both"`)
+        toast(`${party.name} is now also a ${side}`)
       }
       if (props.kind === 'purchase' && input.lotNo !== null) {
         const dup = await call('entries.lotInUse', {

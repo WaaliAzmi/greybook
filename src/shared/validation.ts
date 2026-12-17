@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { isIsoDate } from './dates'
-import { DEFAULT_PAGE_SIZE, MAX_PERCENT_BP, PAGE_SIZES, type PageQuery, type SortDir } from './types'
+import { DEFAULT_PAGE_SIZE, MAX_PERCENT_BP, PAGE_SIZES, PARTY_TYPES, type Openings, type PageQuery, type PartyType, type SortDir } from './types'
 
 export { isIsoDate }
 
@@ -32,16 +32,41 @@ export const newUserSchema = z.object({
   role: z.enum(['admin', 'user'])
 })
 
-export const partySchema = z.object({
-  name: z.string().trim().min(1, 'Name is required').max(120),
-  type: z.enum(['supplier', 'customer', 'both', 'investor']),
-  phone: optText(40),
-  address: optText(300),
-  ntnGst: optText(40),
-  openingBalancePaisa: scaled,
-  openingSide: z.enum(['Dr', 'Cr']),
-  isActive: z.boolean()
-})
+const openingSchema = z.object({ amountPaisa: scaled, side: z.enum(['Dr', 'Cr']) }).optional()
+
+/**
+ * A party: one or more types (a broker only on its own), and an opening balance for each account
+ * it has (supplier, customer, investor). Openings of types not ticked, and zero ones, are dropped.
+ */
+export const partySchema = z
+  .object({
+    name: z.string().trim().min(1, 'Name is required').max(120),
+    types: z
+      .array(z.enum(['supplier', 'customer', 'investor', 'broker']))
+      .min(1, 'Tick at least one type')
+      .max(4)
+      .transform((list) => PARTY_TYPES.filter((t) => list.includes(t))),
+    phone: optText(40),
+    address: optText(300),
+    ntnGst: optText(40),
+    openings: z
+      .object({ supplier: openingSchema, customer: openingSchema, investor: openingSchema })
+      .default({}),
+    isActive: z.boolean()
+  })
+  .superRefine((v, ctx) => {
+    if (v.types.includes('broker') && v.types.length > 1) {
+      ctx.addIssue({ code: 'custom', message: 'A broker cannot also be a supplier, customer or investor', path: ['types'] })
+    }
+  })
+  .transform((v) => {
+    const openings: Openings = {}
+    for (const a of ['supplier', 'customer', 'investor'] as const) {
+      const o = v.openings[a]
+      if (o && o.amountPaisa > 0 && v.types.includes(a as PartyType)) openings[a] = { amountPaisa: o.amountPaisa, side: o.side }
+    }
+    return { ...v, openings }
+  })
 
 /** Trim and collapse runs of spaces, so "40  40 76" and "40 40 76" count as the same quality. */
 export const normalizeQualityName = (s: string): string => s.replace(/\s+/g, ' ').trim()
@@ -122,6 +147,7 @@ export const attachInvestmentsSchema = z.object({
 export const paymentSchema = z
   .object({
     direction: z.enum(['received', 'paid']),
+    account: z.enum(['trade', 'investor', 'broker']).default('trade'),
     date: isoDate,
     partyId: id,
     amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
@@ -148,7 +174,56 @@ export const paymentSchema = z
     if (v.againstPaymentId !== null && v.direction !== 'paid') {
       ctx.addIssue({ code: 'custom', message: 'Only a payment paid can be against a received payment', path: ['againstPaymentId'] })
     }
+    if (v.againstLotNo !== null && v.account !== 'trade') {
+      ctx.addIssue({ code: 'custom', message: 'Only a payment to a supplier or from a customer can be against a lot', path: ['againstLotNo'] })
+    }
+    if (v.againstPaymentId !== null && v.account !== 'investor') {
+      ctx.addIssue({ code: 'custom', message: 'Only a payment to an investor can be for a received payment', path: ['againstPaymentId'] })
+    }
+    if (v.account === 'broker' && v.direction !== 'paid') {
+      ctx.addIssue({ code: 'custom', message: 'Brokers are only paid, not received from', path: ['direction'] })
+    }
   })
+
+/** Profit owed to an investor, optionally on one of their received payments (and as a percent of it). */
+export const investorProfitSchema = z
+  .object({
+    date: isoDate,
+    investorId: id,
+    amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
+    percentBp: z
+      .number({ error: 'Enter a percent' })
+      .int('Percent can have at most 2 decimals')
+      .positive('Percent must be greater than 0')
+      .max(MAX_PERCENT_BP, 'Percent cannot exceed 1000')
+      .nullable()
+      .default(null),
+    againstPaymentId: id.nullable().default(null),
+    remarks: optText(300)
+  })
+  .superRefine((v, ctx) => {
+    if (v.percentBp !== null && v.againstPaymentId === null) {
+      ctx.addIssue({ code: 'custom', message: 'A percent needs a "Received for" payment to apply to', path: ['percentBp'] })
+    }
+  })
+
+/** Expense categories are named like qualities: spaces collapsed, unique ignoring case. */
+export const expenseCategorySchema = z.object({
+  name: z
+    .string()
+    .transform(normalizeQualityName)
+    .pipe(z.string().min(1, 'Category name is required').max(80, 'Category name is too long (max 80)')),
+  isActive: z.boolean()
+})
+
+export const expenseSchema = z.object({
+  date: isoDate,
+  categoryId: z.number({ error: 'Select a category' }).int().positive('Select a category'),
+  amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
+  mode: z.enum(['cash', 'bank', 'cheque', 'online']),
+  reference: optText(80),
+  remarks: optText(300)
+})
 
 /** Ask for a party's total on a lot (for a payment's Percent field). */
 export const lotTotalSchema = z.object({
@@ -164,7 +239,9 @@ export const settingsSchema = z.object({
   businessPhone: z.string().trim().max(60),
   defaultGstBp: z.number().int().min(0).max(10000),
   idleLockMinutes: z.number().int().min(1).max(480),
-  reportPaper: z.enum(['A4', 'Legal'])
+  reportPaper: z.enum(['A4', 'Legal']),
+  openingCashPaisa: scaled.default(0),
+  openingBankPaisa: scaled.default(0)
 })
 
 /** A page request made safe: page ≥ 1, a known batch size (else the default), asc unless desc. */

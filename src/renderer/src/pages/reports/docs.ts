@@ -1,12 +1,16 @@
 /** Turn report data into ReportDocs. The same doc is shown on screen, printed and exported. */
-import { formatDate } from '@shared/dates'
+import { formatDate, formatLongDate } from '@shared/dates'
 import { formatRs } from '@shared/money'
 import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared/report'
 import {
+  PARTY_TYPE_LABEL,
   PAYMENT_MODE_LABEL,
+  partyTypesText,
   type Payment,
   type PaymentDirection,
+  type InvestorProfit,
   type InvestorReport,
+  type ReceivedForRef,
   type LotReport,
   type OutstandingReport,
   type PartyLedgerReport,
@@ -16,7 +20,6 @@ import {
 } from '@shared/types'
 
 const range = (from: string, to: string): string => `${formatDate(from)} to ${formatDate(to)}`
-const stampName = (s: string): string => s.replace(/-/g, '')
 const sum = <T>(rows: T[], f: (r: T) => number): number => rows.reduce((n, r) => n + f(r), 0)
 
 /** "Period: …" for an optional date range; null when there's no limit at all. */
@@ -26,9 +29,25 @@ export function periodText(from: string | null | undefined, to: string | null | 
   if (to) return `Up to ${formatDate(to)}`
   return null
 }
-/** The same range for a file name: "20260401-20261210", "to 20261210", or "all". */
-const rangeStamp = (from: string | null | undefined, to: string | null | undefined): string =>
-  from && to ? `${stampName(from)}-${stampName(to)}` : from ? `from ${stampName(from)}` : to ? `to ${stampName(to)}` : 'all'
+/** The same range for a file name: "01 Apr 2026 to 10 Dec 2026", "from …", "up to …", or "all dates". */
+export const fileDates = (from: string | null | undefined, to: string | null | undefined): string =>
+  from && to
+    ? `${formatLongDate(from)} to ${formatLongDate(to)}`
+    : from
+      ? `from ${formatLongDate(from)}`
+      : to
+        ? `up to ${formatLongDate(to)}`
+        : 'all dates'
+
+/** "as of 17 Dec 2026" */
+export const fileAsOf = (asOf: string): string => `as of ${formatLongDate(asOf)}`
+
+/**
+ * A download's name: what it is, whose it is, and for when, joined with " - ":
+ * "Purchase Register - Al-Noor Mills - 01 Dec 2026 to 31 Dec 2026". Empty parts are left out.
+ */
+export const fileName = (...parts: (string | null | undefined | false)[]): string =>
+  parts.filter((p): p is string => !!p && !!p.trim()).join(' - ')
 
 /** The tag beside a Lot No. when it's paid in full: purchases (and payments paid) "Paid", sales "Received". */
 export const paidTag = (kindOrDirection: TradeKind | PaymentDirection): string =>
@@ -124,6 +143,11 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
     title: 'Party Ledger',
     subtitle: [
       `${p.name}${p.phone ? ' · ' + p.phone : ''}${p.ntnGst ? ' · NTN/GST ' + p.ntnGst : ''}`,
+      p.types.length > 1
+        ? r.account
+          ? `Account: as ${PARTY_TYPE_LABEL[r.account].toLowerCase()}`
+          : `All accounts together (${partyTypesText(p.types)})`
+        : '',
       periodText(r.from, r.to) ?? '',
       ...(filtered ? [`Quality: ${r.qualityName}`] : [])
     ].filter(Boolean),
@@ -134,7 +158,7 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
           'Showing sales and purchases of this quality only. Payments and the opening/closing balance cover all qualities, so they are not shown. Clear the Quality filter to see the full account with balances.'
         ]
       : undefined,
-    fileName: `Ledger ${p.name}${filtered ? ' ' + r.qualityName : ''} ${rangeStamp(r.from, r.to)}`
+    fileName: fileName('Party Ledger', p.name, r.account && p.types.length > 1 && `as ${r.account}`, filtered && r.qualityName, fileDates(r.from, r.to))
   }
 }
 
@@ -145,7 +169,9 @@ export function registerDoc(
   entries: TradeEntry[],
   from: string | null,
   to: string | null,
-  filterText: string[]
+  filterText: string[],
+  /** whose register (a party's name), and the lot / quality it is filtered to, for the file name */
+  names: { party: string | null; lot?: string | null; quality?: string | null } = { party: null }
 ): ReportDoc {
   const isSale = kind === 'sale'
   const columns = [
@@ -211,13 +237,19 @@ export function registerDoc(
         }
       }
     ],
-    fileName: `${title} ${rangeStamp(from, to)}`
+    fileName: fileName(
+      title,
+      names.party ?? (isSale ? 'All customers' : 'All suppliers'),
+      names.lot && `Lot ${names.lot}`,
+      names.quality,
+      fileDates(from, to)
+    )
   }
 }
 
 /* ---------- Payments ledger ---------- */
 
-export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[]): ReportDoc {
+export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[], party: string | null = null): ReportDoc {
   const main: ReportSection = {
     columns: [
       col('date', 'Date', 'date'),
@@ -269,118 +301,145 @@ export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[])
     subtitle: [periodText(r.from, r.to) ?? 'All payments', ...filterText],
     landscape: true,
     sections: [main, byMode],
-    fileName: `Payments Ledger ${rangeStamp(r.from, r.to)}`
+    fileName: fileName('Payments Ledger', party ?? 'All parties', fileDates(r.from, r.to))
   }
 }
 
 /* ---------- Outstanding summary ---------- */
 
-export function outstandingDoc(r: OutstandingReport, hideZero: boolean): ReportDoc {
+export function outstandingDoc(r: OutstandingReport, hideZero: boolean, view: 'type' | 'combined' = 'type'): ReportDoc {
   if (r.qualityName !== null) return qualityBillingDoc(r, r.qualityName)
-  // investors have their own section: their balance is capital, not trade
-  const traders = r.rows.filter((x) => x.type !== 'investor')
-  const investors = r.rows.filter((x) => x.type === 'investor' && (!hideZero || x.balancePaisa !== 0))
-  const recv = traders.filter((x) => x.balancePaisa > 0 || (!hideZero && x.balancePaisa === 0 && x.type !== 'supplier'))
-  const pay = traders.filter((x) => x.balancePaisa < 0 || (!hideZero && x.balancePaisa === 0 && x.type === 'supplier'))
+  return view === 'combined' ? combinedOutstandingDoc(r, hideZero) : perTypeOutstandingDoc(r, hideZero)
+}
 
-  // "Contra" = entries on the opposite side, only for parties set up as Both.
-  const recvRows = recv.map((x) => ({
-    x,
-    billed: x.salesPaisa,
-    paid: x.receivedPaisa,
-    contra: x.paidPaisa - x.purchasesPaisa,
-    bal: x.balancePaisa
-  }))
-  const payRows = pay.map((x) => ({
-    x,
-    billed: x.purchasesPaisa,
-    paid: x.paidPaisa,
-    contra: x.receivedPaisa - x.salesPaisa,
-    bal: -x.balancePaisa
-  }))
+const drTotal = (balances: number[]): number => balances.reduce((n, b) => n + (b > 0 ? b : 0), 0)
+const crTotal = (balances: number[]): number => balances.reduce((n, b) => n + (b < 0 ? -b : 0), 0)
 
+/** Each account on its own: customers (what they owe), suppliers (what we owe), investors. */
+function perTypeOutstandingDoc(r: OutstandingReport, hideZero: boolean): ReportDoc {
+  type Row = OutstandingReport['rows'][number]
+  const of = (t: 'supplier' | 'customer' | 'investor'): Row[] =>
+    r.rows.filter((x) => x.types.includes(t) && (!hideZero || x.balances[t] !== 0))
   const section = (
     heading: string,
-    rows: typeof recvRows,
-    paidHeader: string,
-    balanceHeader: string
+    t: 'supplier' | 'customer' | 'investor',
+    cols: { key: string; header: string; value: (x: Row) => number }[]
   ): ReportSection => {
-    const showContra = rows.some((r) => r.contra !== 0)
+    const rows = of(t)
     return {
       heading,
       columns: [
         col('name', 'Party'),
         col('phone', 'Phone'),
         col('opening', 'Opening', 'balance'),
-        col('billed', 'Total Billed', 'money'),
-        col('paid', paidHeader, 'money'),
-        ...(showContra ? [col('contra', 'Contra (net)', 'money')] : []),
-        col('bal', balanceHeader, 'money')
+        ...cols.map((c) => col(c.key, c.header, 'money')),
+        col('bal', 'Balance', 'balance')
       ],
-      rows: rows.map((r) => ({
+      rows: rows.map((x) => ({
         cells: {
-          name: r.x.name,
-          phone: r.x.phone,
-          opening: r.x.openingPaisa,
-          billed: r.billed,
-          paid: r.paid,
-          contra: r.contra || null,
-          bal: r.bal
+          name: x.types.length > 1 ? `${x.name} (${partyTypesText(x.types)})` : x.name,
+          phone: x.phone,
+          opening: x.openings[t],
+          ...Object.fromEntries(cols.map((c) => [c.key, c.value(x)])),
+          bal: x.balances[t]
         }
       })),
       totals: {
         cells: {
           name: `Total (${rows.length})`,
-          billed: sum(rows, (r) => r.billed),
-          paid: sum(rows, (r) => r.paid),
-          contra: sum(rows, (r) => r.contra) || null,
-          bal: sum(rows, (r) => r.bal)
+          ...Object.fromEntries(cols.map((c) => [c.key, sum(rows, c.value)])),
+          bal: sum(rows, (x) => x.balances[t])
         }
       },
       emptyText: 'None'
     }
   }
+  const all = (['customer', 'supplier', 'investor'] as const).flatMap((t) => of(t).map((x) => x.balances[t]))
+  const dr = drTotal(all)
+  const cr = crTotal(all)
+  return {
+    title: 'Outstanding Summary',
+    subtitle: [`As of ${formatDate(r.asOf)}`, 'Balance of each account'],
+    landscape: false,
+    sections: [
+      section('Customers', 'customer', [
+        { key: 'billed', header: 'Total Sales', value: (x) => x.salesPaisa },
+        { key: 'paid', header: 'Total Received', value: (x) => x.receivedPaisa }
+      ]),
+      section('Suppliers', 'supplier', [
+        { key: 'billed', header: 'Total Purchases', value: (x) => x.purchasesPaisa },
+        { key: 'paid', header: 'Total Paid', value: (x) => x.paidPaisa }
+      ]),
+      section('Investors', 'investor', [
+        { key: 'rcv', header: 'Received', value: (x) => x.investorReceivedPaisa },
+        { key: 'profit', header: 'Profit Owed', value: (x) => x.profitOwedPaisa },
+        { key: 'paid', header: 'Paid', value: (x) => x.investorPaidPaisa }
+      ])
+    ],
+    notes: [
+      `Owed to us (Dr): ${formatRs(dr)} · We owe (Cr): ${formatRs(cr)} · Net: ${formatRs(Math.abs(dr - cr))} ${dr - cr > 0 ? 'Dr' : dr - cr < 0 ? 'Cr' : ''}`,
+      'Balances include opening balances (Dr = the party owes us, Cr = we owe the party). A party with more than one type is listed under each, with that account\'s balance.'
+    ],
+    fileName: fileName('Outstanding', 'by type', fileAsOf(r.asOf))
+  }
+}
 
-  const totalRecv = sum(recvRows, (r) => r.bal)
-  const totalPay = sum(payRows, (r) => r.bal)
-  const investorSection: ReportSection = {
-    heading: 'Investors (capital)',
+/** Each party once, all its accounts together: receivables (they owe us) and payables (we owe them). */
+function combinedOutstandingDoc(r: OutstandingReport, hideZero: boolean): ReportDoc {
+  type Row = OutstandingReport['rows'][number]
+  const debit = (x: Row): number => x.salesPaisa + x.paidPaisa + x.investorPaidPaisa
+  const credit = (x: Row): number => x.purchasesPaisa + x.receivedPaisa + x.investorReceivedPaisa + x.profitOwedPaisa
+  // brokers carry no balance
+  const rows = r.rows.filter((x) => !x.types.includes('broker') && (!hideZero || x.balancePaisa !== 0))
+  const recv = rows.filter((x) => x.balancePaisa > 0 || (x.balancePaisa === 0 && x.types.includes('customer')))
+  const pay = rows.filter((x) => !recv.includes(x))
+  const section = (heading: string, list: Row[], sign: 1 | -1, balanceHeader: string): ReportSection => ({
+    heading,
     columns: [
-      col('name', 'Investor'),
+      col('name', 'Party'),
+      col('type', 'Type'),
       col('phone', 'Phone'),
       col('opening', 'Opening', 'balance'),
-      col('rcv', 'Capital Received', 'money'),
-      col('paid', 'Paid Back', 'money'),
-      col('bal', 'Balance', 'balance')
+      col('dr', 'Total Debit', 'money'),
+      col('cr', 'Total Credit', 'money'),
+      col('bal', balanceHeader, 'money')
     ],
-    rows: investors.map((x) => ({
-      cells: { name: x.name, phone: x.phone, opening: x.openingPaisa, rcv: x.receivedPaisa, paid: x.paidPaisa, bal: x.balancePaisa }
+    rows: list.map((x) => ({
+      cells: {
+        name: x.name,
+        type: partyTypesText(x.types),
+        phone: x.phone,
+        opening: x.openingPaisa,
+        dr: debit(x),
+        cr: credit(x),
+        bal: sign * x.balancePaisa
+      }
     })),
     totals: {
       cells: {
-        name: `Total (${investors.length})`,
-        rcv: sum(investors, (x) => x.receivedPaisa),
-        paid: sum(investors, (x) => x.paidPaisa),
-        bal: sum(investors, (x) => x.balancePaisa)
+        name: `Total (${list.length})`,
+        dr: sum(list, debit),
+        cr: sum(list, credit),
+        bal: sum(list, (x) => sign * x.balancePaisa)
       }
     },
     emptyText: 'None'
-  }
+  })
+  const totalRecv = sum(recv, (x) => x.balancePaisa)
+  const totalPay = -sum(pay, (x) => x.balancePaisa)
   return {
     title: 'Outstanding Summary',
-    subtitle: [`As of ${formatDate(r.asOf)}`],
+    subtitle: [`As of ${formatDate(r.asOf)}`, 'All accounts of each party together'],
     landscape: false,
     sections: [
-      section('Receivables (parties owe us)', recvRows, 'Total Received', 'Balance Receivable'),
-      section('Payables (we owe parties)', payRows, 'Total Paid', 'Balance Payable'),
-      ...(investors.length ? [investorSection] : [])
+      section('Receivables (parties owe us)', recv, 1, 'Balance Receivable'),
+      section('Payables (we owe parties)', pay, -1, 'Balance Payable')
     ],
     notes: [
       `Total receivable: ${formatRs(totalRecv)} · Total payable: ${formatRs(totalPay)} · Net: ${formatRs(totalRecv - totalPay)}`,
-      'Balances include opening balances. "Contra" is the net of entries on the other side for parties set up as Both.',
-      ...(investors.length ? ["Investors' balances (Cr = capital we owe them) are not included in the totals above."] : [])
+      'Balances include opening balances. Debit = sold to the party or paid to them; Credit = bought from them, received from them, or profit owed to them.'
     ],
-    fileName: `Outstanding ${stampName(r.asOf)}`
+    fileName: fileName('Outstanding', 'all accounts', fileAsOf(r.asOf))
   }
 }
 
@@ -427,7 +486,7 @@ function qualityBillingDoc(r: OutstandingReport, qualityName: string): ReportDoc
     notes: [
       'Showing what each party was billed in this quality. Payments and opening balances are not recorded per quality, so paid amounts and balances are not shown. Clear the Quality filter to see what each party owes.'
     ],
-    fileName: `Outstanding ${qualityName} ${stampName(r.asOf)}`
+    fileName: fileName('Outstanding', qualityName, fileAsOf(r.asOf))
   }
 }
 
@@ -541,11 +600,20 @@ export function lotDoc(r: LotReport): ReportDoc {
         ? ['Purchase, sale and summary show this quality only. Payments are tagged by lot, so all payments against the lot are listed.']
         : [])
     ],
-    fileName: r.qualityName ? `Lot ${r.lotNo} ${r.qualityName}` : `Lot ${r.lotNo}`
+    fileName: fileName('Lot Report', `Lot ${r.lotNo}`, r.qualityName)
   }
 }
 
 /* ---------- Investor statement ---------- */
+
+type InvestorLine = { kind: 'payment'; date: string; p: Payment } | { kind: 'profit'; date: string; x: InvestorProfit }
+
+/** "Capital for Lot 12 (10/12/2026, Rs 500,000.00) · note": the "Received for" a payment or profit is on */
+function againstText(a: ReceivedForRef | null, remarks: string | null): string | null {
+  if (!a) return remarks
+  const f = `For: ${a.remarks ?? 'received'} (${formatDate(a.date)}, ${formatRs(a.amountPaisa)})`
+  return remarks ? `${f} · ${remarks}` : f
+}
 
 export function investorDoc(r: InvestorReport): ReportDoc {
   const inv = r.investor
@@ -584,6 +652,12 @@ export function investorDoc(r: InvestorReport): ReportDoc {
     },
     emptyText: 'No purchases attached in this period'
   }
+  // payments and profit owed by date; on one day: received, then profit owed, then paid
+  const order = (l: InvestorLine): number => (l.kind === 'profit' ? 1 : l.p.direction === 'received' ? 0 : 2)
+  const lines: InvestorLine[] = [
+    ...r.payments.map((p): InvestorLine => ({ kind: 'payment', date: p.date, p })),
+    ...r.profits.map((x): InvestorLine => ({ kind: 'profit', date: x.date, x }))
+  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : order(a) - order(b)))
   let balance = r.openingPaisa
   const account: ReportSection = {
     heading: 'Account',
@@ -592,28 +666,63 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       col('type', 'Type'),
       col('pay', 'Mode / Ref'),
       col('remarks', 'For'),
-      col('rcv', 'Capital Received', 'money'),
-      col('paid', 'Paid Back', 'money'),
+      col('rcv', 'Received', 'money'),
+      col('profit', 'Profit Owed', 'money'),
+      col('paid', 'Paid', 'money'),
       col('bal', 'Balance', 'balance')
     ],
     rows: [
       { style: 'bold', cells: { date: r.from, type: 'Opening Balance', bal: r.openingPaisa } },
-      ...r.payments.map((p): ReportRow => {
+      ...lines.map((l): ReportRow => {
+        if (l.kind === 'profit') {
+          balance -= l.x.amountPaisa
+          return {
+            cells: { date: l.date, type: 'Profit owed', remarks: againstText(l.x.againstPayment, l.x.remarks), profit: l.x.amountPaisa, bal: balance }
+          }
+        }
+        const p = l.p
         balance += p.direction === 'paid' ? p.amountPaisa : -p.amountPaisa
         return {
           cells: {
             date: p.date,
-            type: p.direction === 'received' ? 'Capital received' : 'Paid back',
+            type: p.direction === 'received' ? 'Received' : 'Paid',
             pay: p.reference ? `${PAYMENT_MODE_LABEL[p.mode]} / ${p.reference}` : PAYMENT_MODE_LABEL[p.mode],
-            remarks: paymentForText(p),
+            remarks: p.direction === 'received' ? p.remarks : againstText(p.againstPayment, p.remarks),
             rcv: p.direction === 'received' ? p.amountPaisa : null,
             paid: p.direction === 'paid' ? p.amountPaisa : null,
             bal: balance
           }
         }
       }),
-      { style: 'bold', cells: { date: r.to, type: 'Closing Balance', rcv: r.receivedPaisa, paid: r.paidPaisa, bal: r.closingPaisa } }
+      {
+        style: 'bold',
+        cells: { date: r.to, type: 'Closing Balance', rcv: r.receivedPaisa, profit: r.profitOwedPaisa, paid: r.paidPaisa, bal: r.closingPaisa }
+      }
     ]
+  }
+  const receivedFor: ReportSection = {
+    heading: 'Received for (all dates)',
+    columns: [
+      col('date', 'Date', 'date'),
+      col('for', 'Received for'),
+      col('rcv', 'Received', 'money'),
+      col('profit', 'Profit Owed', 'money'),
+      col('paid', 'Paid', 'money'),
+      col('left', 'Left to Pay', 'money')
+    ],
+    rows: r.receivedFor.map((x) => ({
+      cells: { date: x.date, for: x.remarks, rcv: x.receivedPaisa, profit: x.profitOwedPaisa || null, paid: x.paidPaisa || null, left: x.leftPaisa }
+    })),
+    totals: {
+      cells: {
+        for: `Total (${r.receivedFor.length})`,
+        rcv: sum(r.receivedFor, (x) => x.receivedPaisa),
+        profit: sum(r.receivedFor, (x) => x.profitOwedPaisa),
+        paid: sum(r.receivedFor, (x) => x.paidPaisa),
+        left: sum(r.receivedFor, (x) => x.leftPaisa)
+      }
+    },
+    emptyText: 'Nothing received from this investor yet'
   }
   return {
     title: 'Investor Statement',
@@ -621,12 +730,13 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       `${inv.name}${inv.phone ? ' · ' + inv.phone : ''}`,
       periodText(r.from, r.to) ?? 'All dates'
     ],
-    landscape: false,
-    sections: [purchases, account],
+    landscape: true,
+    sections: [purchases, account, receivedFor],
     notes: [
       `Invested in purchases: ${formatRs(r.investedPaisa)} · Balance: ${formatRs(Math.abs(r.closingPaisa))} ${r.closingPaisa < 0 ? 'Cr (we owe the investor)' : r.closingPaisa > 0 ? 'Dr (the investor owes us)' : ''}`,
-      'Purchases show what the investor\'s money funded; they do not change the balance. The balance is capital received less what has been paid back, plus the opening balance.'
+      "Purchases show what the investor's money funded; they do not change the balance. The balance is the opening balance, plus money received from the investor and profit owed to them, less what has been paid to them.",
+      'Left to pay on each "Received for" = received + profit owed on it − paid for it. Payments and profit owed not linked to one count in the balance only.'
     ],
-    fileName: `Investor ${inv.name} ${rangeStamp(r.from, r.to)}`
+    fileName: fileName('Investor Statement', inv.name, fileDates(r.from, r.to))
   }
 }

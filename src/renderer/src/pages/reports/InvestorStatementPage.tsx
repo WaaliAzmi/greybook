@@ -1,61 +1,38 @@
 import { useState, type ReactNode } from 'react'
-import type { OutstandingRow } from '@shared/types'
 import { call } from '../../api'
-import { useLoader } from '../../context'
-import type { DataColumn } from '../../components/DataTable'
 import { DateRange } from '../../components/inputs'
 import { FiltersButton } from '../../components/ListControls'
 import { useFilters } from '../../hooks/usePagedList'
 import { investorDoc } from './docs'
 import { PickList } from './PickList'
+import { investorParties, partySearchText, usePartyRows } from './partyRows'
 import { ReportPage } from './ReportPage'
 
-type InvestorRow = OutstandingRow & { id: number }
-
-const columns: DataColumn<InvestorRow>[] = [
-  { header: 'Investor', type: 'text', value: (r) => r.name },
-  { header: 'Phone', type: 'text', value: (r) => r.phone },
-  { header: 'Opening', type: 'balance', value: (r) => r.openingPaisa },
-  { header: 'Capital Received', type: 'money', value: (r) => r.receivedPaisa },
-  { header: 'Paid Back', type: 'money', value: (r) => r.paidPaisa },
-  { header: 'Balance', type: 'balance', value: (r) => r.balancePaisa }
-]
-
-/** Investor Statement: every investor with their balance; click one for the purchases they fund and their account. */
+/** Investor Statement: every investor with their account; click one for the purchases they fund and their account. */
 export function InvestorStatementPage(): ReactNode {
   const [investorId, setInvestorId] = useState<number | null>(null)
   return investorId ? (
     <StatementView key={investorId} investorId={investorId} onBack={() => setInvestorId(null)} />
   ) : (
-    <InvestorList onOpen={(r) => setInvestorId(r.id)} />
+    <InvestorList onOpen={setInvestorId} />
   )
 }
 
-function InvestorList(props: { onOpen: (r: InvestorRow) => void }): ReactNode {
-  const list = useLoader(
-    async () =>
-      (await call('reports.outstanding', { asOf: '9999-12-31' })).rows
-        .filter((r) => r.type === 'investor')
-        .map((r): InvestorRow => ({ ...r, id: r.partyId })),
-    []
-  )
+function InvestorList(props: { onOpen: (id: number) => void }): ReactNode {
+  const view = investorParties('type')
+  const list = usePartyRows(view.keep, [])
   return (
     <PickList
       title="Investor Statement"
       rows={list.data}
       loading={list.loading}
       error={list.error}
-      columns={columns}
-      text={(r) => `${r.name} ${r.phone ?? ''}`}
-      onOpen={props.onOpen}
+      columns={view.columns}
+      text={partySearchText}
+      onOpen={(r) => props.onOpen(r.id)}
       searchPlaceholder="Name or phone"
       emptyText='No investors yet. Add one under Parties with the type "Investor".'
-      totals={(rows) => ({
-        0: `Total (${rows.length})`,
-        3: rows.reduce((n, r) => n + r.receivedPaisa, 0),
-        4: rows.reduce((n, r) => n + r.paidPaisa, 0),
-        5: rows.reduce((n, r) => n + r.balancePaisa, 0)
-      })}
+      totals={view.totals}
     />
   )
 }

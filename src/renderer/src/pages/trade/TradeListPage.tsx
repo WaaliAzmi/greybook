@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { formatPercent } from '@shared/money'
-import type { Quality, TradeEntry, TradeKind } from '@shared/types'
+import { hasType, type Quality, type TradeEntry, type TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
@@ -12,6 +12,7 @@ import { useAltKey } from '../../hooks/useHotkey'
 import { PaidSelect } from '../reports/RegisterPage'
 import { PickList } from '../reports/PickList'
 import { partySearchText, tradeParties, usePartyRows } from '../reports/partyRows'
+import { BalanceCards, BalanceViewSelect, PartyBalances, useBalanceView } from '../reports/BalanceView'
 import { TradeEntryForm } from './TradeEntryForm'
 
 export function tradeColumns(kind: TradeKind): DataColumn<TradeEntry>[] {
@@ -58,10 +59,10 @@ function TradePage({ kind }: { kind: TradeKind }): ReactNode {
   // bumped after each save so whichever list is showing loads again
   const [saved, setSaved] = useState(0)
 
-  // every party except investors: a supplier can be picked on a sale (and a customer on a purchase);
-  // the form then asks before making that party "Both"
+  // every party except brokers: one without this type (a supplier on a sale, an investor on a purchase)
+  // can be picked, and the form then asks before adding the type
   const parties = useLoader(
-    async () => (await call('parties.list', { includeInactive: true })).filter((p) => p.type !== 'investor'),
+    async () => (await call('parties.list', { includeInactive: true })).filter((p) => !hasType(p, 'broker')),
     [kind]
   )
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
@@ -133,7 +134,8 @@ function TradeParties(props: {
   onOpen: (p: { id: number; name: string }) => void
 }): ReactNode {
   const isSale = props.kind === 'sale'
-  const view = tradeParties(props.kind)
+  const [balanceView, setBalanceView] = useBalanceView()
+  const view = tradeParties(props.kind, balanceView)
   const list = usePartyRows(view.keep, [props.kind, props.saved])
   return (
     <PickList
@@ -149,6 +151,16 @@ function TradeParties(props: {
       searchPlaceholder="Name or phone"
       emptyText={isSale ? 'No sales yet. Press Alt+N to add one.' : 'No purchases yet. Press Alt+N to add one.'}
       totals={view.totals}
+      summary={(rows) => (
+        <BalanceCards
+          balances={rows.map(view.balance!)}
+          drLabel={isSale ? 'Customers owe us (Dr)' : 'Suppliers owe us (Dr)'}
+          crLabel={isSale ? 'We owe customers (Cr)' : 'We owe suppliers (Cr)'}
+        />
+      )}
+      extra={
+        <BalanceViewSelect value={balanceView} onChange={setBalanceView} typeLabel={isSale ? 'As customer' : 'As supplier'} />
+      }
     />
   )
 }
@@ -236,6 +248,7 @@ function PartyEntries(props: {
         </h1>
         {props.newButton}
       </div>
+      <PartyBalances partyId={props.party.id} account={isSale ? 'customer' : 'supplier'} reloadKey={props.saved} />
       <div className="list-toolbar">
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <DateRange from={filters.draft.from} to={filters.draft.to} onChange={(a, b) => filters.setDraft({ from: a, to: b })} />

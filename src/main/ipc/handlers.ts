@@ -9,10 +9,12 @@ import { listParties, listPartiesPage } from '../db/repos/parties'
 import { listQualities, listQualitiesPage } from '../db/repos/qualities'
 import { listEntries, listEntriesPage, lotInUse } from '../db/repos/entries'
 import { listPayments, listPaymentsPage } from '../db/repos/payments'
+import { listCategories, listExpensesPage } from '../db/repos/expenses'
 import { getSettings, saveSettings } from '../db/repos/settings'
 import * as auth from '../services/auth'
 import * as records from '../services/records'
 import * as reports from '../services/reports'
+import * as statements from '../services/statements'
 import { createBackup, restoreBackup } from '../services/backup'
 import { exportPdf, exportXlsx, printReport } from '../services/export'
 
@@ -92,15 +94,36 @@ const handlers: Registry = {
   'payments.delete': { access: 'user', run: (i) => records.deletePayment(getDb(), i.id) },
   'payments.lotTotal': { access: 'user', run: (i) => records.paymentLotTotal(getDb(), i) },
 
+  'investors.receivedFor': { access: 'user', run: (i) => reports.receivedFor(getDb(), i.investorId) },
+  'profits.create': { access: 'user', run: (i, ctx) => records.createProfit(getDb(), i, uid(ctx)) },
+  'profits.update': { access: 'user', run: ({ id, ...x }) => records.updateProfit(getDb(), id, x) },
+  'profits.delete': { access: 'user', run: (i) => records.deleteProfit(getDb(), i.id) },
+
+  'expenseCategories.list': { access: 'user', run: (i) => listCategories(getDb(), i?.includeInactive ?? false) },
+  'expenseCategories.create': { access: 'user', run: (i) => records.createExpenseCategory(getDb(), i) },
+  'expenseCategories.update': { access: 'user', run: ({ id, ...c }) => records.updateExpenseCategory(getDb(), id, c) },
+  'expenseCategories.delete': { access: 'user', run: (i) => records.deleteExpenseCategory(getDb(), i.id) },
+  'expenses.page': { access: 'user', run: (i) => listExpensesPage(getDb(), i) },
+  'expenses.create': { access: 'user', run: (i, ctx) => records.createExpense(getDb(), i, uid(ctx)) },
+  'expenses.update': { access: 'user', run: ({ id, ...e }) => records.updateExpense(getDb(), id, e) },
+  'expenses.delete': { access: 'user', run: (i) => records.deleteExpense(getDb(), i.id) },
+
   'reports.partyLedger': {
     access: 'user',
-    run: (i) => reports.partyLedger(getDb(), i.partyId, i.from, i.to, i.qualityId)
+    run: (i) => reports.partyLedger(getDb(), i.partyId, i.from, i.to, i.qualityId, i.account ?? null)
   },
   'reports.paymentsLedger': { access: 'user', run: (i) => reports.paymentsLedger(getDb(), i) },
   'reports.outstanding': { access: 'user', run: (i) => reports.outstanding(getDb(), i.asOf, i.qualityId) },
   'reports.partyActivity': { access: 'user', run: () => reports.partyActivity(getDb()) },
   'reports.lot': { access: 'user', run: (i) => reports.lotReport(getDb(), i.lotNo, i.qualityId) },
   'reports.investor': { access: 'user', run: (i) => reports.investorReport(getDb(), i.investorId, i.from, i.to) },
+  'reports.profitLoss': { access: 'user', run: (i) => statements.profitLoss(getDb(), i.from, i.to) },
+  'reports.balanceSheet': { access: 'user', run: (i) => statements.balanceSheet(getDb(), i.asOf) },
+  'reports.trialBalance': { access: 'user', run: (i) => statements.trialBalance(getDb(), i.asOf) },
+  'reports.cashBook': { access: 'user', run: (i) => statements.cashBook(getDb(), i.from, i.to, i.book) },
+  'reports.gstSummary': { access: 'user', run: (i) => statements.gstSummary(getDb(), i.from, i.to) },
+  'reports.expenses': { access: 'user', run: (i) => statements.expenseReport(getDb(), i.from, i.to, i.categoryId) },
+  'reports.dashboard': { access: 'user', run: (i) => statements.dashboard(getDb(), i.asOf) },
 
   'export.xlsx': { access: 'user', run: (i, ctx) => exportXlsx(ctx.win, i.doc) },
   'export.pdf': { access: 'user', run: (i, ctx) => exportPdf(ctx.win, i.doc) },

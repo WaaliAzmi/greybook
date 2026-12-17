@@ -24,17 +24,35 @@ Built with Electron, React and TypeScript, with SQLite through better-sqlite3.
   - Set the rate once in **Settings**. Every new purchase and sale uses it, and the GST % box on the form is locked to it.
   - Changing the rate in Settings affects only entries made afterwards. Each entry stores its own rate, so saved entries and balances never change, even when you edit them.
   - To use a different rate on one entry, tick **Override** next to GST % and type it. The next entry goes back to the Settings rate.
-- **Payments Received and Payments Paid.** Modes are Cash, Bank, Cheque and Online. Each payment has a reference or cheque number and can optionally be tagged with a lot.
-- **Parties.** Each party is a Supplier, a Customer, Both, or an Investor. A party has a phone, address, NTN/GST number and an opening balance marked Dr or Cr.
-- **Investors.** An investor puts money into purchases.
+- **Dashboard.** The app opens on it. For any "as of" date it shows:
+  - profit or loss for this month and for the financial year so far (from 1 July)
+  - what customers owe, what we owe suppliers and investors, cash in hand, bank, and GST payable or recoverable, with the five largest balances each way
+  - unsold stock in meters and at cost, in total and by quality
+- **Payments Received and Payments Paid.** Modes are Cash, Bank, Cheque and Online. Each payment has a reference or cheque number and can optionally be tagged with a lot. These pages are for suppliers and customers; investor and broker payments are recorded on their own pages.
+- **Parties.** A party can be a **Supplier**, a **Customer** and an **Investor** at the same time; tick each type that applies. A **Broker** is a type on its own.
+  - Each ticked type (except Broker) has its own opening balance, marked Dr or Cr.
+  - Balances can be viewed per type or combined into one figure.
+  - A type can't be unticked while the party has records of that type.
+  - A party has a phone, address and NTN/GST number.
+- **Investors.** An investor puts money into purchases. The **Investors** screen opens on a list of all investors with what each has invested, received, been owed in profit and paid, and their balance.
   - **Shares in purchases.** A purchase can be funded by several investors, each with a **share %** of its total with GST. Together the shares come to at most 100%; the rest is the business's own money. Add investors on the purchase form, or attach purchases afterwards on the **Investors** screen, where you can also change a share or detach a purchase.
-  - **Money.** Capital received from an investor is entered under Payments Received (Cr: we owe them), and returns or profit paid to them under Payments Paid (Dr). The funded purchases don't change the balance.
+  - **Money.** On an investor's page, record capital **received** from them, **profit owed** to them, and money **paid** to them.
+  - **Profit owed** is an amount, or a percent of one of their received payments. It adds to what we owe them.
+  - A payment to an investor can be marked as **paid for** one of their received payments. Each received payment then shows what's left to pay: received + profit owed − paid.
+  - Investor balance = received + profit owed − paid. The funded purchases don't change it.
   - **Investor Statement** (under Reports) lists the purchases an investor funds and their account. Investors have their own section in the Outstanding Summary.
-  - An investor can't be the supplier or customer on an entry. Someone who also trades with you is entered as a separate party.
-- **Reports.** Party Ledger, Sales Register, Purchase Register, Payments Ledger, Outstanding Summary, Lot Report and Investor Statement.
+- **Brokers.** Record the payments made to each broker. Brokerage counts as an expense in the Profit & Loss.
+- **Expenses.** Date, category, amount, mode, reference and remarks. Categories are your own list, managed like Qualities. The **Expense Report** totals them by category.
+- **Purchases and Sales lists** show each party's balance, and a total row with Dr, Cr and net balance.
+- **Reports.** Party Ledger, Sales Register, Purchase Register, Payments Ledger, Outstanding Summary, Lot Report, Investor Statement and Expense Report.
   - Every report shows one line per transaction.
   - Every report can be printed and exported to Excel (.xlsx) and PDF.
   - Wide ledgers print in landscape.
+  - Saved files are named after the report, the party and the dates, for example `Purchase Register - Al-Noor Mills - 01 Dec 2026 to 31 Dec 2026.pdf`.
+- **Financial statements.** Profit & Loss, Balance Sheet, Trial Balance, Cash & Bank Book and GST Summary. They default to the financial year from 1 July; the Cash & Bank Book defaults to the current month.
+  - **Profit & Loss** figures are without GST. Brokerage, expenses and profit owed to investors count as expenses.
+  - **Stock** is the unsold meters of each lot valued at that lot's purchase rate. Purchases without a lot number count as used.
+  - **Cash and bank** start from the opening cash and opening bank set in **Settings**.
 - **Users.**
   - On first launch you create the admin account.
   - The admin can add users, remove them and reset their passwords.
@@ -210,12 +228,18 @@ The schema is in [src/main/db/migrations/](src/main/db/migrations/):
 - `003_seed_qualities.sql` adds the starter qualities. It is **generated** from `data/Grey_Cloth_Qualities.xlsx` (column A of the "Qualities" sheet) by `npm run seed:qualities`; don't edit it by hand.
 
 - `004_investors.sql` adds the Investor party type and the `purchase_investors` table (each investor's share of a purchase, in basis points), and makes `trade_entries.lot_no` optional. SQLite can't relax a constraint in place, so it rebuilds `parties` and `trade_entries`, keeping every row and id. The migration runner turns foreign keys off for each migration and runs `PRAGMA foreign_key_check` before committing.
+- `005_payment_percent.sql` adds `payments.percent_bp` (a payment entered as a percent) and `payments.against_payment_id` (a payment to an investor against one of their received payments).
+- `006_party_types_expenses.sql`:
+  - replaces `parties.type` with the flags `is_supplier`, `is_customer`, `is_investor` and `is_broker`
+  - moves opening balances to `party_openings`, one per account; for a "Both" party, the balance goes to the account that keeps its total the same
+  - tags each payment with its `account` (`trade`, `investor` or `broker`)
+  - adds `investor_profits`, `expense_categories` and `expenses`
 
-**Changing the starter list:** a migration runs only once per database, so after a release has shipped `003`, don't edit it. Add a new migration instead (for example `005_more_qualities.sql` with `INSERT OR IGNORE INTO qualities (name) VALUES (...)`). Before that release, you can edit the spreadsheet and run `npm run seed:qualities` again.
+**Changing the starter list:** a migration runs only once per database, so after a release has shipped `003`, don't edit it. Add a new migration instead (for example `007_more_qualities.sql` with `INSERT OR IGNORE INTO qualities (name) VALUES (...)`). Before that release, you can edit the spreadsheet and run `npm run seed:qualities` again.
 
 CHECK constraints make sure stored totals always match their inputs. Parties that have transactions can't be deleted (`ON DELETE RESTRICT`). Mark them inactive instead.
 
-To change the schema, add the next numbered file (`005_*.sql`) to `src/main/db/migrations/` and append it to `MIGRATIONS` in [src/main/db/migrate.ts](src/main/db/migrate.ts). Migrations run automatically at startup.
+To change the schema, add the next numbered file (`007_*.sql`) to `src/main/db/migrations/` and append it to `MIGRATIONS` in [src/main/db/migrate.ts](src/main/db/migrate.ts). Migrations run automatically at startup.
 
 ## License
 

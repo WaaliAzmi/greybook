@@ -4,6 +4,7 @@
  */
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { partyInput, type TestType } from './partyInput'
 import { configure, migrate } from '../src/main/db/migrate'
 import * as records from '../src/main/services/records'
 import { listEntriesPage } from '../src/main/db/repos/entries'
@@ -11,14 +12,13 @@ import { listPaymentsPage } from '../src/main/db/repos/payments'
 import { listPartiesPage } from '../src/main/db/repos/parties'
 import { listQualitiesPage } from '../src/main/db/repos/qualities'
 import { cleanPageQuery } from '@shared/validation'
-import type { PartyInput } from '@shared/types'
 
 let db: Database.Database
 let quality: number
 let supplier: number
 
-const party = (name: string, type: PartyInput['type'] = 'supplier', phone: string | null = null, isActive = true): number =>
-  records.createParty(db, { name, type, phone, address: null, ntnGst: null, openingBalancePaisa: 0, openingSide: 'Cr', isActive }).id
+const party = (name: string, type: TestType = 'supplier', phone: string | null = null, isActive = true): number =>
+  records.createParty(db, partyInput(name, type, 0, 'Cr', { phone, isActive })).id
 
 /** n purchases on consecutive days from 1 Jan 2026, each 100 m at Rs (100 + i) */
 function purchases(n: number, over: { partyId?: number; lotNo?: number | null } = {}): void {
