@@ -112,6 +112,9 @@ describe('temporary and original slips', () => {
     expect(done).toMatchObject({ date: '2026-04-11', slipDays: 10, netMetersCm: 98000, amountIncGstPaisa: 9800000 })
     expect(listEntries(db, { kind: 'purchase', awaiting: true })).toEqual([])
     expect(balance(mill)).toBe(-9800000)
+
+    // the Party Ledger shows the Reference
+    expect(reports.partyLedger(db, mill, undefined, undefined).rows.map((x) => x.reference)).toEqual(['c-12'])
   })
 
   it('checks the slip dates and the rate', () => {

@@ -108,6 +108,7 @@ export function partyLedger(
         id: e.id,
         date: e.date,
         type: e.kind === 'sale' ? 'Sale' : 'Purchase',
+        reference: e.reference,
         lotNo: e.lotNo,
         lotPaid: e.paidInFull,
         po: e.po,
@@ -166,6 +167,7 @@ export function partyLedger(
 }
 
 const emptyTxn: Omit<LedgerTxn, 'source' | 'id' | 'date' | 'type' | 'debitPaisa' | 'creditPaisa'> = {
+  reference: null,
   lotNo: null,
   lotPaid: false,
   po: null,

@@ -73,6 +73,7 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
   const allColumns = [
     col('date', 'Date', 'date'),
     col('type', 'Type'),
+    col('ref', 'Reference'),
     col('lot', 'Lot No.', 'int'),
     col('po', 'PO'),
     col('quality', 'Quality'),
@@ -103,6 +104,7 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
         cells: {
           date: x.date,
           type: x.type,
+          ref: x.reference,
           lot: x.lotNo,
           po: x.po,
           quality: x.quality,
