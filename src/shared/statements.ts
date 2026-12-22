@@ -80,7 +80,8 @@ export function buildProfitLoss(
   to: string | null,
   t: BookTotals,
   openingStockPaisa: number,
-  closingStockPaisa: number
+  closingStockPaisa: number,
+  unratedCount = 0
 ): ProfitLossReport {
   const costOfSalesPaisa = openingStockPaisa + t.purchasesExGstPaisa - closingStockPaisa
   const grossProfitPaisa = t.salesExGstPaisa - costOfSalesPaisa
@@ -99,7 +100,8 @@ export function buildProfitLoss(
     expensesPaisa,
     brokeragePaisa: t.brokeragePaisa,
     investorProfitPaisa: t.investorProfitPaisa,
-    netProfitPaisa: grossProfitPaisa - expensesPaisa - t.brokeragePaisa - t.investorProfitPaisa
+    netProfitPaisa: grossProfitPaisa - expensesPaisa - t.brokeragePaisa - t.investorProfitPaisa,
+    unratedCount
   }
 }
 
@@ -112,7 +114,8 @@ export function buildBalanceSheet(
   asOf: string,
   rows: OutstandingRow[],
   stock: { lines: StockLine[]; valuePaisa: number },
-  gst: { outputGstPaisa: number; inputGstPaisa: number }
+  gst: { outputGstPaisa: number; inputGstPaisa: number },
+  unratedCount = 0
 ): BalanceSheetReport {
   const netGst = gst.outputGstPaisa - gst.inputGstPaisa
   const r = {
@@ -135,7 +138,8 @@ export function buildBalanceSheet(
     ...r,
     totalAssetsPaisa,
     totalLiabilitiesPaisa,
-    balancingPaisa: totalAssetsPaisa - totalLiabilitiesPaisa
+    balancingPaisa: totalAssetsPaisa - totalLiabilitiesPaisa,
+    unratedCount
   }
 }
 
@@ -300,7 +304,11 @@ export function buildDashboard(
   bs: BalanceSheetReport,
   rows: OutstandingRow[],
   cash: { cashPaisa: number; bankPaisa: number },
-  stock: { remainingCm: number; valuePaisa: number; byQuality: QualityStock[] }
+  stock: { remainingCm: number; valuePaisa: number; byQuality: QualityStock[] },
+  pending: { unratedCount: number; awaiting: DashboardReport['awaiting'] } = {
+    unratedCount: 0,
+    awaiting: { purchases: 0, sales: 0, oldestTempSlipDate: null }
+  }
 ): DashboardReport {
   return {
     asOf,
@@ -317,6 +325,12 @@ export function buildDashboard(
     gstNetPaisa: bs.gstPayablePaisa - bs.gstRecoverablePaisa,
     stockCm: stock.remainingCm,
     stockPaisa: stock.valuePaisa,
-    stockByQuality: stock.byQuality
+    stockByQuality: stock.byQuality,
+    unratedCount: pending.unratedCount,
+    awaiting: pending.awaiting
   }
 }
+
+/** Average days from temporary to original slip, to one decimal; null when there is nothing to average. */
+export const averageDays = (totalDays: number, count: number): number | null =>
+  count > 0 ? Math.round((totalDays * 10) / count) / 10 : null

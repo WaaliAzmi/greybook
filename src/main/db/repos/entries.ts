@@ -1,13 +1,17 @@
 import type Database from 'better-sqlite3'
 import type { TradeCalcResult } from '@shared/calc'
-import type { EntryFilter, EntryTotals, PageOf, PageQuery, TradeEntry, TradeEntryInput, TradeKind } from '@shared/types'
-import { cleanPageQuery } from '@shared/validation'
+import { daysBetween } from '@shared/dates'
+import { billNoText, type EntryFilter, type EntryTotals, type PageOf, type PageQuery, type TradeEntry, type TradeKind } from '@shared/types'
+import { cleanPageQuery, type ParsedTradeEntry } from '@shared/validation'
 import { investorsForEntries } from './investments'
 
 interface EntryRow {
   id: number
   kind: TradeKind
   date: string
+  temp_slip_date: string | null
+  original_slip_date: string | null
+  reference: string | null
   lot_no: number | null
   po: string | null
   party_id: number
@@ -18,7 +22,7 @@ interface EntryRow {
   l_short_cm: number
   rejection_cm: number
   net_meters_cm: number
-  rate_paisa: number
+  rate_paisa: number | null
   gst_applicable: number
   gst_rate_bp: number
   amount_ex_gst_paisa: number
@@ -26,6 +30,8 @@ interface EntryRow {
   amount_inc_gst_paisa: number
   remarks: string | null
   paid_in_full: number
+  bill_id: number | null
+  bill_number: number | null
   created_at: string
   updated_at: string
 }
@@ -35,6 +41,12 @@ export const mapEntry = (r: EntryRow): TradeEntry => ({
   id: r.id,
   kind: r.kind,
   date: r.date,
+  tempSlipDate: r.temp_slip_date,
+  originalSlipDate: r.original_slip_date,
+  reference: r.reference,
+  slipDays: r.temp_slip_date && r.original_slip_date ? daysBetween(r.temp_slip_date, r.original_slip_date) : null,
+  billId: r.bill_id,
+  billNo: r.bill_number === null ? null : billNoText(r.kind, r.bill_number),
   lotNo: r.lot_no,
   po: r.po,
   partyId: r.party_id,
@@ -69,14 +81,25 @@ export function withInvestors(db: Database.Database, list: TradeEntry[]): TradeE
  * 1 when payments with the entry's party against its lot ('paid' for a purchase, 'received' for a
  * sale) cover that party's total with GST on the lot; 0 otherwise, and always 0 without a lot.
  */
-export const PAID_IN_FULL = `(e.lot_no IS NOT NULL AND
+export const PAID_IN_FULL = `(e.lot_no IS NOT NULL AND e.rate_paisa IS NOT NULL AND
   (SELECT COALESCE(SUM(y.amount_paisa), 0) FROM payments y
     WHERE y.party_id = e.party_id AND y.against_lot_no = e.lot_no
       AND y.direction = CASE e.kind WHEN 'purchase' THEN 'paid' ELSE 'received' END)
   >= (SELECT SUM(t.amount_inc_gst_paisa) FROM trade_entries t
     WHERE t.party_id = e.party_id AND t.lot_no = e.lot_no AND t.kind = e.kind))`
 
-const SELECT = `SELECT e.*, p.name AS party_name, q.name AS quality_name, ${PAID_IN_FULL} AS paid_in_full
+/**
+ * The open bill an entry is on: a bill of its Reference (rated entries only), or a bill it was
+ * picked onto. `b` is the bill.
+ */
+export const OPEN_BILL_OF_ENTRY = `b.cancelled_at IS NULL AND (
+    (b.reference IS NULL AND EXISTS (SELECT 1 FROM bill_entries x WHERE x.bill_id = b.id AND x.entry_id = e.id AND x.active = 1))
+    OR (b.reference IS NOT NULL AND e.reference IS NOT NULL AND e.rate_paisa IS NOT NULL AND b.kind = e.kind
+        AND b.party_id = e.party_id AND b.reference = e.reference COLLATE NOCASE))`
+
+const SELECT = `SELECT e.*, p.name AS party_name, q.name AS quality_name, ${PAID_IN_FULL} AS paid_in_full,
+    (SELECT b.id FROM bills b WHERE ${OPEN_BILL_OF_ENTRY} LIMIT 1) AS bill_id,
+    (SELECT b.number FROM bills b WHERE ${OPEN_BILL_OF_ENTRY} LIMIT 1) AS bill_number
   FROM trade_entries e
   JOIN parties p ON p.id = e.party_id
   LEFT JOIN qualities q ON q.id = e.quality_id`
@@ -97,6 +120,8 @@ function entryWhere(f: EntryFilter): { sql: string; params: Record<string, unkno
   }
   if (f.paid === 'full') where.push(`${PAID_IN_FULL} = 1`)
   if (f.paid === 'notFull') where.push(`${PAID_IN_FULL} = 0`)
+  if (f.reference) where.push('e.reference = @reference COLLATE NOCASE')
+  if (f.awaiting) where.push('e.original_slip_date IS NULL')
   return {
     sql: where.join(' AND '),
     params: {
@@ -106,7 +131,8 @@ function entryWhere(f: EntryFilter): { sql: string; params: Record<string, unkno
       partyId: f.partyId ?? null,
       lotNo: f.lotNo ?? null,
       qualityId: f.qualityId ?? null,
-      investorId: f.investorId ?? null
+      investorId: f.investorId ?? null,
+      reference: f.reference?.trim().replace(/\s+/g, ' ') ?? null
     }
   }
 }
@@ -182,9 +208,12 @@ export function getEntry(db: Database.Database, id: number): TradeEntry | null {
   return r ? withInvestors(db, [mapEntry(r)])[0]! : null
 }
 
-const params = (e: TradeEntryInput, c: TradeCalcResult) => ({
+const params = (e: ParsedTradeEntry, c: TradeCalcResult) => ({
   kind: e.kind,
   date: e.date,
+  tempSlipDate: e.tempSlipDate,
+  originalSlipDate: e.originalSlipDate,
+  reference: e.reference,
   lotNo: e.lotNo,
   po: e.kind === 'sale' ? e.po : null,
   partyId: e.partyId,
@@ -202,13 +231,13 @@ const params = (e: TradeEntryInput, c: TradeCalcResult) => ({
   remarks: e.remarks
 })
 
-export function insertEntry(db: Database.Database, e: TradeEntryInput, c: TradeCalcResult, userId: number | null): TradeEntry {
+export function insertEntry(db: Database.Database, e: ParsedTradeEntry, c: TradeCalcResult, userId: number | null): TradeEntry {
   const info = db
     .prepare(
-      `INSERT INTO trade_entries (kind, date, lot_no, po, party_id, quality_id, meters_cm, l_short_cm, rejection_cm,
+      `INSERT INTO trade_entries (kind, date, temp_slip_date, original_slip_date, reference, lot_no, po, party_id, quality_id, meters_cm, l_short_cm, rejection_cm,
          net_meters_cm, rate_paisa, gst_applicable, gst_rate_bp, amount_ex_gst_paisa, gst_amount_paisa,
          amount_inc_gst_paisa, remarks, created_by)
-       VALUES (@kind, @date, @lotNo, @po, @partyId, @qualityId, @metersCm, @lShortCm, @rejectionCm,
+       VALUES (@kind, @date, @tempSlipDate, @originalSlipDate, @reference, @lotNo, @po, @partyId, @qualityId, @metersCm, @lShortCm, @rejectionCm,
          @netMetersCm, @ratePaisa, @gstApplicable, @gstRateBp, @amountExGst, @gstAmount,
          @amountIncGst, @remarks, @userId)`
     )
@@ -216,9 +245,10 @@ export function insertEntry(db: Database.Database, e: TradeEntryInput, c: TradeC
   return getEntry(db, Number(info.lastInsertRowid))!
 }
 
-export function updateEntry(db: Database.Database, id: number, e: TradeEntryInput, c: TradeCalcResult): TradeEntry {
+export function updateEntry(db: Database.Database, id: number, e: ParsedTradeEntry, c: TradeCalcResult): TradeEntry {
   db.prepare(
-    `UPDATE trade_entries SET date=@date, lot_no=@lotNo, po=@po, party_id=@partyId, quality_id=@qualityId, meters_cm=@metersCm,
+    `UPDATE trade_entries SET date=@date, temp_slip_date=@tempSlipDate, original_slip_date=@originalSlipDate,
+       reference=@reference, lot_no=@lotNo, po=@po, party_id=@partyId, quality_id=@qualityId, meters_cm=@metersCm,
        l_short_cm=@lShortCm, rejection_cm=@rejectionCm, net_meters_cm=@netMetersCm, rate_paisa=@ratePaisa,
        gst_applicable=@gstApplicable, gst_rate_bp=@gstRateBp, amount_ex_gst_paisa=@amountExGst,
        gst_amount_paisa=@gstAmount, amount_inc_gst_paisa=@amountIncGst, remarks=@remarks,

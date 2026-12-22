@@ -111,7 +111,18 @@ export interface PurchaseInvestor extends InvestorShareInput {
 
 export interface TradeEntryInput {
   kind: TradeKind
-  date: string
+  /**
+   * The cloth comes in waves. Each wave is entered when its temporary slip comes (total meters,
+   * rate if known) and completed when the original slip comes (date, L-short, rejection, rate).
+   * At least one of the two dates is needed; the original slip can't be dated before the
+   * temporary one, and needs a rate.
+   */
+  tempSlipDate?: string | null
+  originalSlipDate?: string | null
+  /** Older callers: the original slip date, used when neither slip date is given. */
+  date?: string
+  /** the contract no.; several entries (waves, qualities) of one contract share it */
+  reference?: string | null
   /** optional: the lot number sometimes comes later */
   lotNo: number | null
   po: string | null
@@ -121,7 +132,8 @@ export interface TradeEntryInput {
   metersCm: number
   lShortCm: number
   rejectionCm: number
-  ratePaisa: number
+  /** null = not known yet (allowed until the original slip); the entry's amounts are then 0 */
+  ratePaisa: number | null
   gstApplicable: boolean
   gstRateBp: number
   remarks: string | null
@@ -132,8 +144,19 @@ export interface TradeEntryInput {
   investors?: InvestorShareInput[]
 }
 
-export interface TradeEntry extends Omit<TradeEntryInput, 'investors'> {
+export interface TradeEntry
+  extends Omit<TradeEntryInput, 'investors' | 'date' | 'tempSlipDate' | 'originalSlipDate' | 'reference'> {
   id: number
+  /** the date the entry is filed under: the original slip date, else the temporary slip date */
+  date: string
+  tempSlipDate: string | null
+  originalSlipDate: string | null
+  reference: string | null
+  /** days from the temporary to the original slip; null until both dates are known */
+  slipDays: number | null
+  /** the open bill this entry is on, if any */
+  billId: number | null
+  billNo: string | null
   /** purchases only; [] for sales */
   investors: PurchaseInvestor[]
   partyName: string
@@ -285,6 +308,8 @@ export interface Settings {
   defaultGstBp: number
   idleLockMinutes: number
   reportPaper: 'A4' | 'Legal'
+  /** the business's NTN / STRN, printed on bills */
+  businessNtn: string
   /** money in hand and in the bank before the first record: used by the Cash & Bank Book only */
   openingCashPaisa: number
   openingBankPaisa: number
@@ -305,6 +330,10 @@ export interface EntryFilter {
   unfunded?: boolean
   /** 'full' = paid (received) in full, see TradeEntry.paidInFull; 'notFull' = everything else */
   paid?: 'full' | 'notFull'
+  /** entries with this Reference (contract no.), any letter case */
+  reference?: string
+  /** only entries still waiting for their original slip */
+  awaiting?: boolean
 }
 
 export interface PaymentFilter {
@@ -471,6 +500,11 @@ export interface PartyActivity {
   investmentCount: number
   brokerPaidCount: number
   lastBrokerPaidDate: string | null
+  /** entries still waiting for their original slip, and the average days from temporary to original slip */
+  purchaseAwaitingCount: number
+  purchaseAvgSlipDays: number | null
+  saleAwaitingCount: number
+  saleAvgSlipDays: number | null
   /** every payment either way, any account */
   allPaymentCount: number
   lastPaymentDate: string | null
@@ -570,6 +604,8 @@ export interface ProfitLossReport {
   brokeragePaisa: number
   investorProfitPaisa: number
   netProfitPaisa: number
+  /** purchases and sales in the period with no rate yet: their meters count, their value is 0 */
+  unratedCount: number
 }
 
 export interface BalanceSheetReport {
@@ -588,6 +624,8 @@ export interface BalanceSheetReport {
   totalLiabilitiesPaisa: number
   /** assets − liabilities: cash, bank and the owner's capital are not recorded, so this is shown as one figure */
   balancingPaisa: number
+  /** purchases and sales up to asOf with no rate yet */
+  unratedCount: number
 }
 
 export interface TrialBalanceLine {
@@ -684,6 +722,10 @@ export interface DashboardReport {
   stockPaisa: number
   /** largest value first; adds up to stockCm / stockPaisa */
   stockByQuality: QualityStock[]
+  /** entries up to asOf with no rate yet */
+  unratedCount: number
+  /** waves still waiting for their original slip, with the oldest temporary slip date */
+  awaiting: { purchases: number; sales: number; oldestTempSlipDate: string | null }
 }
 
 export interface ExpenseReport {
@@ -698,4 +740,95 @@ export interface ExpenseReport {
 
 export interface BackupResult {
   path: string
+}
+
+/* ---------- Bills of sale / purchase ---------- */
+
+/** "S-0001" for sales, "P-0001" for purchases. */
+export const billNoText = (kind: TradeKind, n: number): string => `${kind === 'sale' ? 'S' : 'P'}-${String(n).padStart(4, '0')}`
+
+export interface BillTotals {
+  netMetersCm: number
+  amountExGstPaisa: number
+  gstAmountPaisa: number
+  amountIncGstPaisa: number
+}
+
+/** A bill: one party, and either one Reference (its rated entries) or entries picked by hand. */
+export interface Bill {
+  id: number
+  kind: TradeKind
+  number: number
+  /** "S-0001" / "P-0001" */
+  billNo: string
+  partyId: number
+  partyName: string
+  /** null = entries picked by hand */
+  reference: string | null
+  date: string
+  /** set when its entries changed after the bill was made */
+  revisedAt: string | null
+  cancelledAt: string | null
+  createdAt: string
+  lineCount: number
+  totals: BillTotals
+}
+
+export interface BillLine {
+  entryId: number
+  date: string
+  tempSlipDate: string | null
+  originalSlipDate: string | null
+  reference: string | null
+  lotNo: number | null
+  po: string | null
+  qualityName: string | null
+  metersCm: number
+  lShortCm: number
+  rejectionCm: number
+  netMetersCm: number
+  ratePaisa: number
+  gstRateBp: number
+  amountExGstPaisa: number
+  gstAmountPaisa: number
+  amountIncGstPaisa: number
+}
+
+export interface BillDetail extends Bill {
+  party: Party
+  lines: BillLine[]
+}
+
+export interface BillInput {
+  kind: TradeKind
+  partyId: number
+  date: string
+  /** a Reference bill … */
+  reference?: string | null
+  /** … or entries without a Reference, picked by hand */
+  entryIds?: number[]
+}
+
+export interface BillFilter {
+  kind?: TradeKind
+  partyId?: number
+  /** bill no. (e.g. "S-12" or "12") or Reference */
+  search?: string
+  includeCancelled?: boolean
+}
+
+/** What a party has that can be billed. */
+export interface BillCandidates {
+  /** each Reference of the party's entries */
+  references: {
+    reference: string
+    entryCount: number
+    /** entries without a rate yet: they join the bill once rated */
+    unratedCount: number
+    amountIncGstPaisa: number
+    /** the open bill for it, if one has been made */
+    bill: { id: number; billNo: string } | null
+  }[]
+  /** rated entries without a Reference that aren't on an open bill */
+  entries: TradeEntry[]
 }

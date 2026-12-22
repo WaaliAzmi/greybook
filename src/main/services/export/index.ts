@@ -17,6 +17,7 @@ function headerAndPaper(): { header: ReportHeader; paper: 'A4' | 'Legal' } {
       businessName: s.businessName,
       businessAddress: s.businessAddress,
       businessPhone: s.businessPhone,
+      businessNtn: s.businessNtn,
       printedOn: `${formatDate(today())} ${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
     },
     paper: s.reportPaper

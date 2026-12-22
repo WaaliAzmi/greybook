@@ -82,6 +82,9 @@ export function SettingsPage({ dataSection }: { dataSection?: ReactNode }): Reac
               <Field label="Phone">
                 <input value={s.businessPhone} onChange={(e) => setS({ ...s, businessPhone: e.target.value })} />
               </Field>
+              <Field label="NTN / STRN" hint="Printed on bills of sale and purchase.">
+                <input value={s.businessNtn} onChange={(e) => setS({ ...s, businessNtn: e.target.value })} maxLength={60} />
+              </Field>
               <Field label="GST rate %" hint="Used for new purchases and sales. Saved entries keep their own rate.">
                 <DecimalInput value={gst} onChange={setGst} />
               </Field>

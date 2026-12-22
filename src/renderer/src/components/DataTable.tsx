@@ -9,10 +9,22 @@ export interface DataColumn<T> {
   tag?: (row: T) => string | null
 }
 
-/** "Paid" / "Received" beside a Lot No.: shown only when the lot is paid or received in full. */
+const TAG_STYLE: Record<string, { cls: string; title?: string }> = {
+  Paid: { cls: 'paid', title: 'Paid in full' },
+  Received: { cls: 'received', title: 'Received in full' },
+  Waiting: { cls: 'waiting', title: 'Waiting for the original slip' },
+  Revised: { cls: 'waiting', title: 'Its entries changed after the bill was made' },
+  Cancelled: { cls: 'cancelled' }
+}
+
+/**
+ * A short label beside a value: "Paid" / "Received" beside a Lot No. (paid or received in full),
+ * "Waiting" beside the days of a wave without its original slip, a bill number, and so on.
+ */
 export function PaidTag({ text }: { text: string }): ReactNode {
+  const style = TAG_STYLE[text] ?? { cls: 'bill' }
   return (
-    <span className={`tag tag-${text === 'Received' ? 'received' : 'paid'}`} title={`${text} in full`}>
+    <span className={`tag tag-${style.cls}`} title={style.title}>
       {text}
     </span>
   )

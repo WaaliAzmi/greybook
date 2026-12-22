@@ -88,8 +88,8 @@ describe('upgrading an existing database to schema 4', () => {
     expect(() => old.exec(`DELETE FROM parties WHERE id = 7`)).toThrow(/FOREIGN KEY/)
     expect(() =>
       old.exec(
-        `INSERT INTO trade_entries (kind, date, party_id, meters_cm, net_meters_cm, rate_paisa, amount_ex_gst_paisa, amount_inc_gst_paisa)
-         VALUES ('sale', '2026-01-07', 999, 1, 1, 1, 1, 1)`
+        `INSERT INTO trade_entries (kind, date, original_slip_date, party_id, meters_cm, net_meters_cm, rate_paisa, amount_ex_gst_paisa, amount_inc_gst_paisa)
+         VALUES ('sale', '2026-01-07', '2026-01-07', 999, 1, 1, 1, 1, 1)`
       )
     ).toThrow(/FOREIGN KEY/)
     const indexes = (old.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'trade_entries'`).all() as { name: string }[]).map((r) => r.name)

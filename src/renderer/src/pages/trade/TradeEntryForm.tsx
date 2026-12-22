@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { calculateTrade, shareOf } from '@shared/calc'
-import { today } from '@shared/dates'
+import { daysBetween, today } from '@shared/dates'
 import { baseGstRate, effectiveGstRate } from '@shared/gst'
 import {
   formatAmount,
@@ -28,7 +28,10 @@ interface InvestorRowState {
 }
 
 interface FormState {
-  date: string
+  /** contract no.; several qualities and waves can share one */
+  reference: string
+  tempSlipDate: string
+  originalSlipDate: string
   lotNo: string
   po: string
   partyId: number | null
@@ -49,7 +52,9 @@ interface FormState {
 type Errors = Partial<Record<keyof FormState, string>>
 
 const fromEntry = (e: TradeEntry): FormState => ({
-  date: e.date,
+  reference: e.reference ?? '',
+  tempSlipDate: e.tempSlipDate ?? '',
+  originalSlipDate: e.originalSlipDate ?? '',
   lotNo: e.lotNo === null ? '' : String(e.lotNo),
   po: e.po ?? '',
   partyId: e.partyId,
@@ -57,7 +62,7 @@ const fromEntry = (e: TradeEntry): FormState => ({
   meters: toEditText(e.metersCm),
   lShort: toEditText(e.lShortCm),
   rejection: toEditText(e.rejectionCm),
-  rate: toEditText(e.ratePaisa),
+  rate: e.ratePaisa === null ? '' : toEditText(e.ratePaisa),
   gstApplicable: e.gstApplicable,
   gstOverride: false,
   gstPct: '',
@@ -66,7 +71,9 @@ const fromEntry = (e: TradeEntry): FormState => ({
 })
 
 const blank = (keep?: Partial<FormState>): FormState => ({
-  date: today(),
+  reference: '',
+  tempSlipDate: today(),
+  originalSlipDate: '',
   lotNo: '',
   po: '',
   partyId: null,
@@ -154,7 +161,12 @@ export function TradeEntryForm(props: {
 
   const validate = (): TradeEntryInput | null => {
     const e: Errors = {}
-    if (!isIsoDate(f.date)) e.date = 'Required'
+    const temp = f.tempSlipDate.trim() ? f.tempSlipDate : null
+    const original = f.originalSlipDate.trim() ? f.originalSlipDate : null
+    if (temp !== null && !isIsoDate(temp)) e.tempSlipDate = 'Invalid date'
+    if (original !== null && !isIsoDate(original)) e.originalSlipDate = 'Invalid date'
+    if (temp === null && original === null) e.tempSlipDate = 'Enter the temporary or the original slip date'
+    if (temp && original && original < temp) e.originalSlipDate = 'Cannot be before the temporary slip'
     // Lot No. is optional (it sometimes comes later)
     const lotNo = f.lotNo.trim() ? Number(f.lotNo) : null
     if (lotNo !== null && (!Number.isInteger(lotNo) || lotNo <= 0)) e.lotNo = 'Positive whole number'
@@ -169,8 +181,10 @@ export function TradeEntryForm(props: {
     if (metersCm && lShortCm !== null && rejectionCm !== null && metersCm - lShortCm - rejectionCm <= 0) {
       e.lShort = 'Rejection + L-Short must be less than Meters'
     }
-    const ratePaisa = parseMoney(f.rate)
-    if (ratePaisa === null || ratePaisa <= 0) e.rate = 'Required'
+    // the rate can wait for the original slip
+    const ratePaisa = f.rate.trim() ? parseMoney(f.rate) : null
+    if (f.rate.trim() && (ratePaisa === null || ratePaisa <= 0)) e.rate = 'Must be greater than 0'
+    else if (ratePaisa === null && original !== null) e.rate = 'Required with the original slip date'
     if (f.gstApplicable && gstRateBp === null) e.gstPct = 'Enter a rate from 0 to 100'
     if (!isSale) {
       const ids = f.investors.map((r) => r.investorId)
@@ -184,7 +198,9 @@ export function TradeEntryForm(props: {
     if (Object.keys(e).length) return null
     return {
       kind: props.kind,
-      date: f.date,
+      tempSlipDate: temp,
+      originalSlipDate: original,
+      reference: f.reference.trim() || null,
       lotNo,
       po: isSale ? f.po.trim() || null : null,
       partyId: f.partyId!,
@@ -192,7 +208,7 @@ export function TradeEntryForm(props: {
       metersCm: metersCm!,
       lShortCm: lShortCm!,
       rejectionCm: rejectionCm!,
-      ratePaisa: ratePaisa!,
+      ratePaisa,
       gstApplicable: f.gstApplicable,
       gstRateBp: f.gstApplicable ? gstRateBp! : 0,
       remarks: f.remarks.trim() || null,
@@ -264,9 +280,19 @@ export function TradeEntryForm(props: {
         await call('entries.create', input)
         toast(`${noun} saved (${lotText})`)
         props.onSaved()
-        // ready for the next entry: keep date, party, quality and whether GST applies.
-        // An override is for one entry only, so the next entry starts at the Settings rate again.
-        setF(blank({ date: f.date, partyId: f.partyId, qualityId: f.qualityId, gstApplicable: f.gstApplicable }))
+        // ready for the next entry (often the next quality of the same contract and slip): keep the
+        // Reference, slip dates, party, quality and whether GST applies. An override is for one
+        // entry only, so the next entry starts at the Settings rate again.
+        setF(
+          blank({
+            reference: f.reference,
+            tempSlipDate: f.tempSlipDate,
+            originalSlipDate: f.originalSlipDate,
+            partyId: f.partyId,
+            qualityId: f.qualityId,
+            gstApplicable: f.gstApplicable
+          })
+        )
         setErrors({})
         setTimeout(() => lotRef.current?.focus(), 0)
       }
@@ -278,17 +304,49 @@ export function TradeEntryForm(props: {
   }
 
   const money = (v: number | undefined): string => (calc && calc.hasRate && v !== undefined ? formatAmount(v) : '—')
+  const slipDays =
+    isIsoDate(f.tempSlipDate) && isIsoDate(f.originalSlipDate) && f.originalSlipDate >= f.tempSlipDate
+      ? daysBetween(f.tempSlipDate, f.originalSlipDate)
+      : null
+  const waitingDays = isIsoDate(f.tempSlipDate) && !f.originalSlipDate.trim() ? daysBetween(f.tempSlipDate, today()) : null
 
   return (
     <Modal title={`${props.entry ? 'Edit' : 'New'} ${noun}`} onClose={props.onClose} wide tone={props.kind}>
       <Form onSubmit={() => void save()} className="entry-form">
         <div className="grid-form">
-          <Field label="Date" error={errors.date}>
-            <DateInput value={f.date} onChange={(v) => set('date', v)} autoFocus={!props.entry} />
+          <Field label="Reference (contract no.)" error={errors.reference}>
+            <input
+              value={f.reference}
+              onChange={(e) => set('reference', e.target.value)}
+              maxLength={60}
+              autoFocus={!props.entry}
+              placeholder="Optional"
+            />
           </Field>
+          <div className={`field ${errors.tempSlipDate ? 'has-error' : ''}`}>
+            <span>Temporary slip date</span>
+            <DateInput value={f.tempSlipDate} onChange={(v) => set('tempSlipDate', v)} allowEmpty />
+            {errors.tempSlipDate ? (
+              <small className="field-error">{errors.tempSlipDate}</small>
+            ) : waitingDays !== null ? (
+              <small className="field-hint">Waiting {waitingDays} {waitingDays === 1 ? 'day' : 'days'} so far</small>
+            ) : null}
+          </div>
+          <div className={`field ${errors.originalSlipDate ? 'has-error' : ''}`}>
+            <span>Original slip date</span>
+            <DateInput value={f.originalSlipDate} onChange={(v) => set('originalSlipDate', v)} allowEmpty />
+            {errors.originalSlipDate ? (
+              <small className="field-error">{errors.originalSlipDate}</small>
+            ) : slipDays !== null ? (
+              <small className="field-hint">{slipDays} {slipDays === 1 ? 'day' : 'days'} after the temporary slip</small>
+            ) : (
+              <small className="field-hint">Blank while waiting</small>
+            )}
+          </div>
           <Field label="Lot No. (optional)" error={errors.lotNo}>
             <IntInput ref={lotRef} value={f.lotNo} onChange={(v) => set('lotNo', v)} autoFocus={!!props.entry} />
           </Field>
+
           <Field label={isSale ? 'Customer' : 'Supplier'} error={errors.partyId} className="span-2">
             <PartyCombobox
               parties={props.parties}
@@ -297,8 +355,7 @@ export function TradeEntryForm(props: {
               side={isSale ? 'customer' : 'supplier'}
             />
           </Field>
-
-          <div className={`field span-3 ${errors.qualityId ? 'has-error' : ''}`}>
+          <div className={`field ${isSale ? '' : 'span-2'} ${errors.qualityId ? 'has-error' : ''}`}>
             <span>Quality</span>
             <QualityCombobox
               qualities={props.qualities}
@@ -325,9 +382,15 @@ export function TradeEntryForm(props: {
           </Field>
           <Calc label="Net Meters" value={calc ? formatMeters(calc.netMetersCm) : '—'} />
 
-          <Field label="Rate (Rs / m)" error={errors.rate}>
+          <div className={`field ${errors.rate ? 'has-error' : ''}`}>
+            <span>Rate (Rs / m)</span>
             <DecimalInput value={f.rate} onChange={(v) => set('rate', v)} />
-          </Field>
+            {errors.rate ? (
+              <small className="field-error">{errors.rate}</small>
+            ) : (
+              !f.originalSlipDate.trim() && <small className="field-hint">Can wait for the original slip</small>
+            )}
+          </div>
           <label className="field check">
             <span>GST Applicable</span>
             <input
@@ -413,6 +476,11 @@ export function TradeEntryForm(props: {
           </div>
         )}
 
+        {calc && !calc.hasRate && (
+          <p className="muted small no-rate-note">
+            No rate yet: the meters count in stock now; the amount joins the balance once the rate is entered.
+          </p>
+        )}
         <div className="totals-strip">
           <Calc label="Total (Without GST)" value={money(calc?.amountExGstPaisa)} />
           {f.gstApplicable && <Calc label="GST Amount" value={money(calc?.gstAmountPaisa)} />}

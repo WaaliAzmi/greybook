@@ -70,9 +70,11 @@ function Register(props: {
     to: '',
     lot: '',
     qualityId: null as number | null,
-    paid: '' as '' | 'full' | 'notFull'
+    paid: '' as '' | 'full' | 'notFull',
+    reference: '',
+    awaiting: false
   })
-  const { from, to, lot, qualityId, paid } = filters.applied
+  const { from, to, lot, qualityId, paid, reference, awaiting } = filters.applied
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
   const paidWord = isSale ? 'Received' : 'Paid'
 
@@ -81,7 +83,7 @@ function Register(props: {
       title={party ? `${props.title} · ${party.name}` : `${props.title} · All ${isSale ? 'customers' : 'suppliers'}`}
       tone={kind}
       back={{ label: `Back to all ${isSale ? 'customers' : 'suppliers'}`, onClick: props.onBack }}
-      deps={[kind, party?.id, from, to, lot, qualityId, paid]}
+      deps={[kind, party?.id, from, to, lot, qualityId, paid, reference, awaiting]}
       build={async () => {
         const entries = await call('entries.list', {
           kind,
@@ -90,17 +92,22 @@ function Register(props: {
           partyId: party?.id,
           lotNo: lot ? Number(lot) : undefined,
           qualityId: qualityId ?? undefined,
-          paid: paid || undefined
+          paid: paid || undefined,
+          reference: reference.trim() || undefined,
+          awaiting: awaiting || undefined
         })
         const quality = qualities.data?.find((q) => q.id === qualityId)
         const text = [
           party ? `${isSale ? 'Customer' : 'Supplier'}: ${party.name}` : '',
+          reference.trim() ? `Reference: ${reference.trim()}` : '',
+          awaiting ? 'Awaiting the original slip only' : '',
           lot ? `Lot No.: ${lot}` : '',
           quality ? `Quality: ${quality.name}` : '',
           paid === 'full' ? `${paidWord} in full only` : paid === 'notFull' ? `Not ${paidWord.toLowerCase()} in full only` : ''
         ].filter(Boolean)
         return registerDoc(kind, entries, from || null, to || null, text, {
           party: party?.name ?? null,
+          reference: reference.trim() || null,
           lot: lot || null,
           quality: quality?.name ?? null
         })
@@ -123,6 +130,19 @@ function Register(props: {
             />
           </label>
           <PaidSelect kind={kind} value={filters.draft.paid} onChange={(v) => filters.setDraft({ paid: v })} />
+          <label className="field inline">
+            <span>Reference</span>
+            <input
+              value={filters.draft.reference}
+              onChange={(e) => filters.setDraft({ reference: e.target.value })}
+              placeholder="All"
+              style={{ width: 120 }}
+            />
+          </label>
+          <label className="field inline check" title="Entries with a temporary slip and no original slip yet">
+            <span>Awaiting original slip</span>
+            <input type="checkbox" checked={filters.draft.awaiting} onChange={(e) => filters.setDraft({ awaiting: e.target.checked })} />
+          </label>
         </FiltersButton>
       }
     />

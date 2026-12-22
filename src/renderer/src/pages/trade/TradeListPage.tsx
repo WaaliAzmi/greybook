@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { slipDaysOf, today } from '@shared/dates'
 import { formatPercent } from '@shared/money'
 import { hasType, type Quality, type TradeEntry, type TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
@@ -14,10 +15,19 @@ import { PickList } from '../reports/PickList'
 import { partySearchText, tradeParties, usePartyRows } from '../reports/partyRows'
 import { BalanceCards, BalanceViewSelect, PartyBalances, useBalanceView } from '../reports/BalanceView'
 import { TradeEntryForm } from './TradeEntryForm'
+import { MakeBillModal } from '../bills/MakeBillModal'
 
 export function tradeColumns(kind: TradeKind): DataColumn<TradeEntry>[] {
   const cols: (DataColumn<TradeEntry> | null)[] = [
-    { header: 'Date', type: 'date', value: (e) => e.date },
+    { header: 'Reference', type: 'text', value: (e) => e.reference, tag: (e) => e.billNo },
+    { header: 'Temp. slip', type: 'date', value: (e) => e.tempSlipDate },
+    { header: 'Original slip', type: 'date', value: (e) => e.originalSlipDate },
+    {
+      header: 'Days',
+      type: 'int',
+      value: (e) => slipDaysOf(e, today()),
+      tag: (e) => (e.originalSlipDate === null ? 'Waiting' : null)
+    },
     {
       header: 'Lot No.',
       type: 'int',
@@ -177,9 +187,19 @@ function PartyEntries(props: {
   const { kind } = props
   const { toast, confirm } = useApp()
   const isSale = kind === 'sale'
+  const [billing, setBilling] = useState(false)
   // all of the party's entries by default; filters only if wanted
-  const filters = useFilters({ from: '', to: '', lot: '', noLot: false, qualityId: null as number | null, paid: '' as '' | 'full' | 'notFull' })
-  const { from, to, lot, noLot, qualityId, paid } = filters.applied
+  const filters = useFilters({
+    from: '',
+    to: '',
+    lot: '',
+    noLot: false,
+    qualityId: null as number | null,
+    paid: '' as '' | 'full' | 'notFull',
+    reference: '',
+    awaiting: false
+  })
+  const { from, to, lot, noLot, qualityId, paid, reference, awaiting } = filters.applied
   const list = usePagedList(`entries.${kind}`, (q) => call('entries.page', q), {
     kind,
     partyId: props.party.id,
@@ -188,7 +208,9 @@ function PartyEntries(props: {
     lotNo: !noLot && lot ? Number(lot) : undefined,
     noLot: noLot || undefined,
     qualityId: qualityId ?? undefined,
-    paid: paid || undefined
+    paid: paid || undefined,
+    reference: reference.trim() || undefined,
+    awaiting: awaiting || undefined
   })
   const { reload } = list
   useEffect(() => {
@@ -277,7 +299,21 @@ function PartyEntries(props: {
             />
           </label>
           <PaidSelect kind={kind} value={filters.draft.paid} onChange={(v) => filters.setDraft({ paid: v })} />
+          <label className="field inline">
+            <span>Reference</span>
+            <input
+              value={filters.draft.reference}
+              onChange={(e) => filters.setDraft({ reference: e.target.value })}
+              placeholder="All"
+              style={{ width: 120 }}
+            />
+          </label>
+          <label className="field inline check" title="Entries with a temporary slip and no original slip yet">
+            <span>Awaiting original slip</span>
+            <input type="checkbox" checked={filters.draft.awaiting} onChange={(e) => filters.setDraft({ awaiting: e.target.checked })} />
+          </label>
         </FiltersButton>
+        <button onClick={() => setBilling(true)}>Make bill</button>
       </div>
       {list.error && <div className="form-error">{list.error}</div>}
       <DataTable
@@ -302,6 +338,14 @@ function PartyEntries(props: {
         onSort={list.setSort}
         noun="entries"
       />
+      {billing && (
+        <MakeBillModal
+          kind={kind}
+          party={props.party}
+          onClose={() => setBilling(false)}
+          onMade={() => list.reload()}
+        />
+      )}
     </div>
   )
 }

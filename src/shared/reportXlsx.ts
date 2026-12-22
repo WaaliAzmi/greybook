@@ -4,7 +4,7 @@
  */
 import type ExcelJS from 'exceljs'
 import type { ReportDoc, ReportHeader, ReportRow, ReportSection, ColType, CellValue } from './report'
-import { cellWithTag, formatCell, isNumericType } from './report'
+import { businessLine, cellWithTag, formatCell, isNumericType } from './report'
 
 const NUM_FMT: Partial<Record<ColType, string>> = {
   money: '#,##0.00',
@@ -107,7 +107,7 @@ export function buildWorkbook(
   ws.getCell(r, 1).value = header.businessName || 'GreyBook'
   ws.getCell(r, 1).font = { bold: true, size: 14 }
   r++
-  const biz = [header.businessAddress, header.businessPhone].filter(Boolean).join('  |  ')
+  const biz = businessLine(header, doc).join('  |  ')
   if (biz) ws.getCell(r++, 1).value = biz
   ws.getCell(r, 1).value = doc.title
   ws.getCell(r, 1).font = { bold: true, size: 12 }

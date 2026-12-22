@@ -1,4 +1,4 @@
-import { formatCell, isNumericType, type ReportDoc, type ReportHeader, type ReportSection } from './report'
+import { businessLine, formatCell, isNumericType, type ReportDoc, type ReportHeader, type ReportSection } from './report'
 
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -28,7 +28,7 @@ function sectionHtml(section: ReportSection): string {
   const foot = section.totals ? `<tfoot>${rowHtml(section.totals.cells, 'bold')}</tfoot>` : ''
   return (
     (section.heading ? `<h3>${esc(section.heading)}</h3>` : '') +
-    `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table>`
+    `<table>${section.hideHeader ? '' : `<thead><tr>${head}</tr></thead>`}<tbody>${body}</tbody>${foot}</table>`
   )
 }
 
@@ -50,7 +50,7 @@ export function renderReportHtml(doc: ReportDoc, header: ReportHeader, paper: 'A
     sections = doc.sections.map(sectionHtml).join('')
   }
 
-  const biz = [header.businessAddress, header.businessPhone].filter(Boolean).map(esc).join(' &nbsp;|&nbsp; ')
+  const biz = businessLine(header, doc).map(esc).join(' &nbsp;|&nbsp; ')
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${esc(doc.title)}</title>
 <style>
@@ -77,6 +77,7 @@ export function renderReportHtml(doc: ReportDoc, header: ReportHeader, paper: 'A
   .side { display: flex; gap: 8px; align-items: flex-start; }
   .side > div { flex: 1 1 0; min-width: 0; }
   .notes { margin-top: 6px; color: #333; }
+  .side + h3, .side + table { margin-top: 10px; }
   .printed { margin-top: 6px; font-size: 0.85em; color: #666; }
 </style></head>
 <body>

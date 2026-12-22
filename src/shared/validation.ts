@@ -99,10 +99,16 @@ const investorSharesSchema = z
     }
   })
 
+/** Contract no.: trimmed, inner spaces collapsed. */
+export const normalizeReference = (s: string): string => s.trim().replace(/\s+/g, ' ')
+
 export const tradeEntrySchema = z
   .object({
     kind: z.enum(['purchase', 'sale']),
-    date: isoDate,
+    tempSlipDate: isoDate.nullable().optional(),
+    originalSlipDate: isoDate.nullable().optional(),
+    date: isoDate.optional(),
+    reference: optText(60).optional(),
     lotNo: z
       .number()
       .int('Lot No. must be a whole number')
@@ -115,13 +121,34 @@ export const tradeEntrySchema = z
     metersCm: scaled.refine((v) => v > 0, 'Meters must be greater than 0'),
     lShortCm: scaled,
     rejectionCm: scaled,
-    ratePaisa: scaled.refine((v) => v > 0, 'Rate must be greater than 0'),
+    ratePaisa: scaled.refine((v) => v > 0, 'Rate must be greater than 0').nullable(),
     gstApplicable: z.boolean(),
     gstRateBp: z.number().int().nonnegative().max(10000, 'GST % cannot exceed 100'),
     remarks: optText(300),
     investors: investorSharesSchema.optional()
   })
+  // Older callers send only `date`: it is the original slip date.
+  .transform((v) => {
+    const slips = v.tempSlipDate !== undefined || v.originalSlipDate !== undefined
+    const tempSlipDate = v.tempSlipDate ?? null
+    const originalSlipDate = slips ? (v.originalSlipDate ?? null) : (v.date ?? null)
+    const { date: _legacy, ...rest } = v
+    return { ...rest, tempSlipDate, originalSlipDate, reference: v.reference ? normalizeReference(v.reference) : null }
+  })
   .superRefine((v, ctx) => {
+    if (!v.tempSlipDate && !v.originalSlipDate) {
+      ctx.addIssue({ code: 'custom', message: 'Enter the temporary or the original slip date', path: ['tempSlipDate'] })
+    }
+    if (v.tempSlipDate && v.originalSlipDate && v.originalSlipDate < v.tempSlipDate) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'The original slip date cannot be before the temporary slip date',
+        path: ['originalSlipDate']
+      })
+    }
+    if (v.originalSlipDate && v.ratePaisa === null) {
+      ctx.addIssue({ code: 'custom', message: 'Enter the rate before the original slip date', path: ['ratePaisa'] })
+    }
     if (v.kind === 'sale' && v.investors && v.investors.length > 0) {
       ctx.addIssue({ code: 'custom', message: 'Investors apply to purchases only', path: ['investors'] })
     }
@@ -132,7 +159,38 @@ export const tradeEntrySchema = z
       ctx.addIssue({ code: 'custom', message: 'PO applies to sales only', path: ['po'] })
     }
   })
-  .transform((v) => ({ ...v, gstRateBp: v.gstApplicable ? v.gstRateBp : 0 }))
+  .transform((v) => ({
+    ...v,
+    /** the date the entry is filed under */
+    date: (v.originalSlipDate ?? v.tempSlipDate) as string,
+    gstRateBp: v.gstApplicable ? v.gstRateBp : 0
+  }))
+
+/** Make a bill: one Reference of the party, or entries without a Reference picked by hand. */
+export const billSchema = z
+  .object({
+    kind: z.enum(['purchase', 'sale']),
+    partyId: id,
+    date: isoDate,
+    reference: optText(60).optional(),
+    entryIds: z.array(id).max(500, 'A bill can have at most 500 entries').optional()
+  })
+  .transform((v) => ({
+    ...v,
+    reference: v.reference ? normalizeReference(v.reference) : null,
+    entryIds: [...new Set(v.entryIds ?? [])]
+  }))
+  .superRefine((v, ctx) => {
+    if (v.reference && v.entryIds.length > 0) {
+      ctx.addIssue({ code: 'custom', message: 'A bill is for one Reference or for picked entries, not both' })
+    }
+    if (!v.reference && v.entryIds.length === 0) {
+      ctx.addIssue({ code: 'custom', message: 'Select a Reference or tick the entries to bill' })
+    }
+  })
+
+/** The parsed entry: both slip dates and the Reference are settled, plus the date it is filed under. */
+export type ParsedTradeEntry = z.output<typeof tradeEntrySchema>
 
 /** Attach purchases to an investor (or change the investor's share of them). */
 export const attachInvestmentsSchema = z.object({
@@ -237,6 +295,7 @@ export const settingsSchema = z.object({
   businessName: z.string().trim().max(120),
   businessAddress: z.string().trim().max(300),
   businessPhone: z.string().trim().max(60),
+  businessNtn: z.string().trim().max(60).default(''),
   defaultGstBp: z.number().int().min(0).max(10000),
   idleLockMinutes: z.number().int().min(1).max(480),
   reportPaper: z.enum(['A4', 'Legal']),

@@ -26,6 +26,13 @@ const monthName = (ym: string): string => `${MONTHS[Number(ym.slice(5, 7)) - 1] 
 
 /* ---------- Profit & Loss ---------- */
 
+/** Purchases / sales still without a rate: their meters count, their amounts are 0 for now. */
+export function unratedNote(n: number): string[] {
+  return n
+    ? [`Warning: ${n} ${n === 1 ? 'entry has' : 'entries have'} no rate yet. Their meters count in stock at Rs 0 and their amounts are left out until the rate is entered.`]
+    : []
+}
+
 export function profitLossDoc(r: ProfitLossReport): ReportDoc {
   const net = r.netProfitPaisa
   const rows: ReportRow[] = [
@@ -54,6 +61,7 @@ export function profitLossDoc(r: ProfitLossReport): ReportDoc {
       }
     ],
     notes: [
+      ...unratedNote(r.unratedCount),
       'All amounts are without GST; GST is shown on the Balance Sheet and the GST Summary.',
       'Stock is the unsold meters of each lot at that lot\'s purchase cost. Purchases without a Lot No. count as used in the period.',
       ...(r.expenses.length === 0 && !r.brokeragePaisa && !r.investorProfitPaisa ? ['No expenses in this period.'] : [])
@@ -124,6 +132,7 @@ export function balanceSheetDoc(r: BalanceSheetReport): ReportDoc {
     sideBySide: true,
     sections: [side('Assets', assets), side('Liabilities', liabilities), stock],
     notes: [
+      ...unratedNote(r.unratedCount),
       'GreyBook records what parties owe and are owed, stock and GST, but not the cash and bank balances or the owner\'s capital. Their total is shown as one balancing figure.',
       'Receivables and payables include opening balances. A party with more than one type is counted in each of its accounts.'
     ],

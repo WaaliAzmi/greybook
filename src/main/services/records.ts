@@ -4,7 +4,10 @@
  */
 import type Database from 'better-sqlite3'
 import { calculateTrade } from '@shared/calc'
+import { formatDate } from '@shared/dates'
 import type {
+  BillDetail,
+  BillInput,
   Expense,
   ExpenseCategory,
   ExpenseInput,
@@ -26,6 +29,7 @@ import type {
 import { PARTY_TYPE_LABEL, type Quality } from '@shared/types'
 import {
   attachInvestmentsSchema,
+  billSchema,
   expenseCategorySchema,
   expenseSchema,
   firstIssue,
@@ -34,7 +38,8 @@ import {
   partySchema,
   paymentSchema,
   qualitySchema,
-  tradeEntrySchema
+  tradeEntrySchema,
+  type ParsedTradeEntry
 } from '@shared/validation'
 import { AppError, isSqliteError } from '../errors'
 import * as parties from '../db/repos/parties'
@@ -44,6 +49,7 @@ import * as payments from '../db/repos/payments'
 import * as investments from '../db/repos/investments'
 import * as profits from '../db/repos/profits'
 import * as expenses from '../db/repos/expenses'
+import * as bills from '../db/repos/bills'
 
 const is = (p: Party, t: PartyType): boolean => p.types.includes(t)
 const article = (t: PartyType): string => (t === 'investor' ? 'an' : 'a')
@@ -175,7 +181,7 @@ function checkQuality(db: Database.Database, qualityId: number | null, previousQ
 
 /* ---------- Purchase / Sale entries ---------- */
 
-function parseEntry(input: TradeEntryInput): TradeEntryInput {
+function parseEntry(input: TradeEntryInput): ParsedTradeEntry {
   const parsed = tradeEntrySchema.safeParse(input)
   if (!parsed.success) throw new AppError(firstIssue(parsed.error))
   return parsed.data
@@ -189,6 +195,7 @@ export function createEntry(db: Database.Database, input: TradeEntryInput, userI
   checkInvestors(db, shares)
   return db.transaction(() => {
     const saved = entries.insertEntry(db, e, calculateTrade(e), userId)
+    bills.markRevised(db, [saved.billId])
     if (shares.length === 0) return saved
     investments.setEntryInvestors(db, saved.id, shares)
     return entries.getEntry(db, saved.id)!
@@ -204,17 +211,99 @@ export function updateEntry(db: Database.Database, id: number, input: TradeEntry
   checkQuality(db, e.qualityId, existing.qualityId)
   // investors omitted = leave them as they are (they may have been attached from the Investors screen)
   if (e.investors !== undefined) checkInvestors(db, e.investors, existing.investors)
+  checkPickedBill(db, existing, e)
   return db.transaction(() => {
     entries.updateEntry(db, id, e, calculateTrade(e))
     if (e.investors !== undefined && e.kind === 'purchase') investments.setEntryInvestors(db, id, e.investors)
-    return entries.getEntry(db, id)!
+    const saved = entries.getEntry(db, id)!
+    bills.markRevised(db, [existing.billId, saved.billId])
+    return saved
   })()
 }
 
 /** Deleting a purchase also removes its investors' shares. */
 export function deleteEntry(db: Database.Database, id: number): void {
-  if (!entries.getEntry(db, id)) throw new AppError('Entry not found.')
-  entries.deleteEntry(db, id)
+  const existing = entries.getEntry(db, id)
+  if (!existing) throw new AppError('Entry not found.')
+  db.transaction(() => {
+    entries.deleteEntry(db, id)
+    bills.markRevised(db, [existing.billId])
+  })()
+}
+
+/**
+ * An entry picked onto a bill stays with that bill's party, keeps a rate, and gets no Reference
+ * (a Reference has its own bill); cancel the bill first. Entries on a Reference bill may change:
+ * the bill shows them as they are now.
+ */
+function checkPickedBill(db: Database.Database, existing: TradeEntry, e: ParsedTradeEntry): void {
+  if (!existing.billId) return
+  const bill = bills.getBill(db, existing.billId)
+  if (!bill || bill.reference !== null) return
+  const billNo = bill.billNo
+  if (e.partyId !== existing.partyId) throw new AppError(`This entry is on bill ${billNo}. Cancel the bill to change its party.`)
+  if (e.reference) throw new AppError(`This entry is on bill ${billNo}. Cancel the bill to give it a Reference.`)
+  if (e.ratePaisa === null) throw new AppError(`This entry is on bill ${billNo}. Cancel the bill to remove its rate.`)
+}
+
+/* ---------- Bills ---------- */
+
+export function getBillDetail(db: Database.Database, id: number): BillDetail {
+  const bill = bills.getBill(db, id)
+  if (!bill) throw new AppError('Bill not found.')
+  return { ...bill, party: parties.getParty(db, bill.partyId)!, lines: bills.billLines(db, id) }
+}
+
+/**
+ * A bill for one party: its Reference (the Reference's rated entries, later waves joining), or
+ * entries without a Reference picked by hand. Every entry needs a rate; an entry is on one open
+ * bill at most. Numbers run on per kind and are never reused.
+ */
+export function createBill(db: Database.Database, input: BillInput, userId: number | null): BillDetail {
+  const parsed = billSchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  const b = parsed.data
+  const party = parties.getParty(db, b.partyId)
+  const side = sideForKind(b.kind)
+  if (!party) throw new AppError('Select a party from the list.')
+  if (!is(party, side)) throw new AppError(`"${party.name}" is not set up as ${article(side)} ${side}.`)
+  if (b.reference) {
+    const reference = b.reference
+    const open = bills.openReferenceBill(db, b.kind, party.id, reference)
+    if (open) throw new AppError(`Reference "${reference}" already has bill ${open.billNo}.`)
+    const list = entries.listEntries(db, { kind: b.kind, partyId: party.id, reference })
+    if (list.length === 0) throw new AppError(`${party.name} has no entries with Reference "${reference}".`)
+    if (!list.some((x) => x.ratePaisa !== null)) {
+      throw new AppError(`No entry of Reference "${reference}" has a rate yet.`)
+    }
+  } else {
+    for (const entryId of b.entryIds) {
+      const x = entries.getEntry(db, entryId)
+      if (!x || x.kind !== b.kind || x.partyId !== party.id) throw new AppError(`Select entries of ${party.name} from the list.`)
+      const what = `The entry of ${formatDate(x.date)}`
+      if (x.reference) throw new AppError(`${what} has Reference "${x.reference}": bill it by its Reference.`)
+      if (x.ratePaisa === null) throw new AppError(`${what} has no rate yet.`)
+      if (x.billNo) throw new AppError(`${what} is already on bill ${x.billNo}.`)
+    }
+  }
+  const id = db.transaction(() =>
+    bills.insertBill(
+      db,
+      { kind: b.kind, number: bills.nextNumber(db, b.kind), partyId: party.id, reference: b.reference, date: b.date },
+      b.reference ? [] : b.entryIds,
+      userId
+    )
+  )()
+  return getBillDetail(db, id)
+}
+
+/** A cancelled bill keeps its number (never reused) and frees its entries for another bill. */
+export function cancelBill(db: Database.Database, id: number): BillDetail {
+  const bill = bills.getBill(db, id)
+  if (!bill) throw new AppError('Bill not found.')
+  if (bill.cancelledAt) throw new AppError(`Bill ${bill.billNo} is already cancelled.`)
+  bills.cancelBill(db, id)
+  return getBillDetail(db, id)
 }
 
 /* ---------- Investors' shares in purchases ---------- */

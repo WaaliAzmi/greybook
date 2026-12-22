@@ -13,7 +13,8 @@ export interface TradeCalcInput {
   metersCm: number
   lShortCm: number
   rejectionCm: number
-  ratePaisa: number
+  /** null = no rate yet: the amounts are 0 */
+  ratePaisa: number | null
   gstApplicable: boolean
   gstRateBp: number
 }
@@ -56,7 +57,7 @@ export function shareOf(amountPaisa: number, shareBp: number): number {
 
 export function calculateTrade(input: TradeCalcInput): TradeCalcResult {
   const netMetersCm = netMeters(input.metersCm, input.lShortCm, input.rejectionCm)
-  const amountExGstPaisa = amountForMeters(netMetersCm, input.ratePaisa)
+  const amountExGstPaisa = amountForMeters(netMetersCm, input.ratePaisa ?? 0)
   const gstAmountPaisa = input.gstApplicable ? gstFor(amountExGstPaisa, input.gstRateBp) : 0
   return {
     netMetersCm,

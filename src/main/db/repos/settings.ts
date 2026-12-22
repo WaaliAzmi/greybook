@@ -8,6 +8,7 @@ const DEFAULTS: Settings = {
   defaultGstBp: 500,
   idleLockMinutes: 30,
   reportPaper: 'A4',
+  businessNtn: '',
   openingCashPaisa: 0,
   openingBankPaisa: 0
 }
@@ -26,6 +27,7 @@ export function getSettings(db: Database.Database): Settings {
     defaultGstBp: num('defaultGstBp', DEFAULTS.defaultGstBp),
     idleLockMinutes: num('idleLockMinutes', DEFAULTS.idleLockMinutes),
     reportPaper: kv.get('reportPaper') === 'Legal' ? 'Legal' : 'A4',
+    businessNtn: kv.get('businessNtn') ?? DEFAULTS.businessNtn,
     openingCashPaisa: num('openingCashPaisa', DEFAULTS.openingCashPaisa),
     openingBankPaisa: num('openingBankPaisa', DEFAULTS.openingBankPaisa)
   }

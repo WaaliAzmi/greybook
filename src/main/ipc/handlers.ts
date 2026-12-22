@@ -8,6 +8,7 @@ import { listUsers } from '../db/repos/users'
 import { listParties, listPartiesPage } from '../db/repos/parties'
 import { listQualities, listQualitiesPage } from '../db/repos/qualities'
 import { listEntries, listEntriesPage, lotInUse } from '../db/repos/entries'
+import * as bills from '../db/repos/bills'
 import { listPayments, listPaymentsPage } from '../db/repos/payments'
 import { listCategories, listExpensesPage } from '../db/repos/expenses'
 import { getSettings, saveSettings } from '../db/repos/settings'
@@ -83,6 +84,12 @@ const handlers: Registry = {
   'entries.update': { access: 'user', run: ({ id, ...e }) => records.updateEntry(getDb(), id, e) },
   'entries.delete': { access: 'user', run: (i) => records.deleteEntry(getDb(), i.id) },
   'entries.lotInUse': { access: 'user', run: (i) => lotInUse(getDb(), i.kind, i.lotNo, i.excludeId) },
+
+  'bills.page': { access: 'user', run: (i) => bills.listBills(getDb(), i) },
+  'bills.get': { access: 'user', run: (i) => records.getBillDetail(getDb(), i.id) },
+  'bills.candidates': { access: 'user', run: (i) => bills.billCandidates(getDb(), i.kind, i.partyId) },
+  'bills.create': { access: 'user', run: (i, ctx) => records.createBill(getDb(), i, uid(ctx)) },
+  'bills.cancel': { access: 'user', run: (i) => records.cancelBill(getDb(), i.id) },
 
   'investments.attach': { access: 'user', run: (i) => records.attachInvestments(getDb(), i) },
   'investments.detach': { access: 'user', run: (i) => records.detachInvestment(getDb(), i) },

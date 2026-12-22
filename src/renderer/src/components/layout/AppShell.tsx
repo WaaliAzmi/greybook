@@ -28,6 +28,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { to: '/purchases', label: 'Purchases', tone: 'purchase' },
       { to: '/sales', label: 'Sales', tone: 'sale' },
+      { to: '/bills', label: 'Bills' },
       { to: '/payments/received', label: 'Payments Received' },
       { to: '/payments/paid', label: 'Payments Paid' },
       { to: '/parties', label: 'Parties' },

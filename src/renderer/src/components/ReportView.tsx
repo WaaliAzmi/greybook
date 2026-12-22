@@ -30,7 +30,7 @@ function Section({ s }: { s: ReportSection }): ReactNode {
       {s.heading && <h3>{s.heading}</h3>}
       <div className="table-wrap">
         <table className="grid report">
-          <thead>
+          <thead hidden={s.hideHeader}>
             <tr>
               {s.columns.map((c) => (
                 <th key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
@@ -120,7 +120,7 @@ export function ReportView({ doc }: { doc: ReportDoc }): ReactNode {
         doc.sections.map((s, i) => <Section key={i} s={s} />)
       )}
       {(doc.notes ?? []).map((n, i) => (
-        <p key={i} className="muted small">
+        <p key={i} className={n.startsWith('Warning:') ? 'report-warning' : 'muted small'}>
           {n}
         </p>
       ))}
@@ -159,9 +159,11 @@ export function ReportToolbar({ doc }: { doc: ReportDoc | null }): ReactNode {
       <button disabled={!doc || busy} onClick={() => void run('print')}>
         Print
       </button>
-      <button disabled={!doc || busy} onClick={() => void run('xlsx')}>
-        Excel
-      </button>
+      {!doc?.noExcel && (
+        <button disabled={!doc || busy} onClick={() => void run('xlsx')}>
+          Excel
+        </button>
+      )}
       <button disabled={!doc || busy} onClick={() => void run('pdf')}>
         PDF
       </button>

@@ -5,7 +5,7 @@
  */
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { formatLongDate, today } from '@shared/dates'
+import { daysBetween, formatDate, formatLongDate, today } from '@shared/dates'
 import { formatAmount, formatMeters, formatRs } from '@shared/money'
 import type { DashboardParty, DashboardReport, ProfitLossReport } from '@shared/types'
 import { call } from '../../api'
@@ -38,6 +38,12 @@ export function DashboardPage(): ReactNode {
         )
       ) : (
         <div className={report.loading ? 'report-busy' : ''} aria-busy={report.loading}>
+          {d.unratedCount > 0 && (
+            <div className="dash-warning">
+              {d.unratedCount} {d.unratedCount === 1 ? 'entry has' : 'entries have'} no rate yet. Their meters count in stock at Rs 0,
+              and their amounts are left out of profit and balances until the rate is entered.
+            </div>
+          )}
           <ProfitSection d={d} />
           <BalanceSection d={d} />
           <StockSection d={d} />
@@ -191,6 +197,25 @@ function TopList(props: { title: string; rows: DashboardParty[]; empty: string; 
 
 /* ---------- Stock ---------- */
 
+/** Waves with a temporary slip and no original slip yet, and how long the oldest has waited. */
+function AwaitingTile({ d }: { d: DashboardReport }): ReactNode {
+  const { purchases, sales, oldestTempSlipDate } = d.awaiting
+  const n = purchases + sales
+  const days = oldestTempSlipDate ? Math.max(0, daysBetween(oldestTempSlipDate, d.asOf)) : 0
+  return (
+    <Tile
+      label="Awaiting original slip"
+      value={n ? `${n} ${n === 1 ? 'entry' : 'entries'}` : 'None'}
+      note={
+        n
+          ? `Purchases ${purchases} · Sales ${sales} · longest ${days} ${days === 1 ? 'day' : 'days'} (since ${formatDate(oldestTempSlipDate!)})`
+          : 'Every temporary slip has its original slip'
+      }
+      tone={n ? 'warn' : undefined}
+    />
+  )
+}
+
 function StockSection({ d }: { d: DashboardReport }): ReactNode {
   return (
     <section className="dash-section">
@@ -199,6 +224,7 @@ function StockSection({ d }: { d: DashboardReport }): ReactNode {
         <div className="dash-stack">
           <Tile label="Unsold cloth" value={`${formatMeters(d.stockCm)} m`} />
           <Tile label="Value at cost (without GST)" value={formatRs(d.stockPaisa)} />
+          <AwaitingTile d={d} />
         </div>
         <div className="card dash-card">
           <div className="dash-card-head">

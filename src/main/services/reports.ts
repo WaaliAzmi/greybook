@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { shareOf } from '@shared/calc'
+import { averageDays } from '@shared/statements'
 import {
   buildLedger,
   openingOf,
@@ -287,6 +288,16 @@ export function outstanding(db: Database.Database, asOf: string, qualityId?: num
 }
 
 /** Counts behind the party lists: one row for each party with any entry, payment, profit or share. */
+/** Waiting entries and average days from temporary to original slip, per kind. */
+function slipActivity(r: { pw: number; pn: number; pd: number; sw: number; sn: number; sd: number } | undefined) {
+  return {
+    purchaseAwaitingCount: r?.pw ?? 0,
+    purchaseAvgSlipDays: averageDays(r?.pd ?? 0, r?.pn ?? 0),
+    saleAwaitingCount: r?.sw ?? 0,
+    saleAvgSlipDays: averageDays(r?.sd ?? 0, r?.sn ?? 0)
+  }
+}
+
 export function partyActivity(db: Database.Database): PartyActivity[] {
   const rows = db
     .prepare(
@@ -338,7 +349,26 @@ export function partyActivity(db: Database.Database): PartyActivity[] {
     ac: number
     ad: string | null
   }[]
+  const slips = new Map(
+    (
+      db
+        .prepare(
+          `SELECT party_id,
+             SUM(CASE WHEN kind='purchase' AND original_slip_date IS NULL THEN 1 ELSE 0 END) AS pw,
+             SUM(CASE WHEN kind='purchase' AND temp_slip_date IS NOT NULL AND original_slip_date IS NOT NULL THEN 1 ELSE 0 END) AS pn,
+             SUM(CASE WHEN kind='purchase' AND temp_slip_date IS NOT NULL AND original_slip_date IS NOT NULL
+               THEN CAST(julianday(original_slip_date) - julianday(temp_slip_date) AS INTEGER) ELSE 0 END) AS pd,
+             SUM(CASE WHEN kind='sale' AND original_slip_date IS NULL THEN 1 ELSE 0 END) AS sw,
+             SUM(CASE WHEN kind='sale' AND temp_slip_date IS NOT NULL AND original_slip_date IS NOT NULL THEN 1 ELSE 0 END) AS sn,
+             SUM(CASE WHEN kind='sale' AND temp_slip_date IS NOT NULL AND original_slip_date IS NOT NULL
+               THEN CAST(julianday(original_slip_date) - julianday(temp_slip_date) AS INTEGER) ELSE 0 END) AS sd
+           FROM trade_entries GROUP BY party_id`
+        )
+        .all() as { party_id: number; pw: number; pn: number; pd: number; sw: number; sn: number; sd: number }[]
+    ).map((r) => [r.party_id, r])
+  )
   return rows.map((r) => ({
+    ...slipActivity(slips.get(r.party_id)),
     partyId: r.party_id,
     purchaseCount: r.pc,
     purchaseNetMetersCm: r.pn,

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { DashboardPage } from '../../pages/dashboard/DashboardPage'
 import { TradeListPage } from '../../pages/trade/TradeListPage'
+import { BillsPage } from '../../pages/bills/BillsPage'
 import { BrokersPage, PaymentsPage } from '../../pages/payments/PaymentsPage'
 import { ExpensesPage } from '../../pages/expenses/ExpensesPage'
 import { PartiesPage } from '../../pages/parties/PartiesPage'
@@ -34,6 +35,7 @@ export function AppRoutes({ children, settingsData }: { children?: ReactNode; se
       <Route path="/dashboard" element={<DashboardPage />} />
       <Route path="/purchases" element={<TradeListPage kind="purchase" />} />
       <Route path="/sales" element={<TradeListPage kind="sale" />} />
+      <Route path="/bills" element={<BillsPage />} />
       <Route path="/payments/received" element={<PaymentsPage direction="received" />} />
       <Route path="/payments/paid" element={<PaymentsPage direction="paid" />} />
       <Route path="/parties" element={<PartiesPage />} />

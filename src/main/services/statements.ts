@@ -96,17 +96,51 @@ export function bookTotals(db: Database.Database, from: string, to: string): Boo
   }
 }
 
+/** Purchases and sales between two dates with no rate yet (their meters count, their value is 0). */
+export function unratedCount(db: Database.Database, from: string, to: string): number {
+  return (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM trade_entries WHERE rate_paisa IS NULL AND date BETWEEN @from AND @to')
+      .get({ from, to }) as { n: number }
+  ).n
+}
+
+/** Waves still waiting for their original slip on a date. */
+export function awaitingSlips(db: Database.Database, asOf: string): DashboardReport['awaiting'] {
+  const r = db
+    .prepare(
+      `SELECT COALESCE(SUM(CASE WHEN kind='purchase' THEN 1 ELSE 0 END), 0) AS p,
+         COALESCE(SUM(CASE WHEN kind='sale' THEN 1 ELSE 0 END), 0) AS s, MIN(temp_slip_date) AS oldest
+       FROM trade_entries WHERE original_slip_date IS NULL AND temp_slip_date <= @asOf`
+    )
+    .get({ asOf }) as { p: number; s: number; oldest: string | null }
+  return { purchases: r.p, sales: r.s, oldestTempSlipDate: r.oldest }
+}
+
 export function profitLoss(db: Database.Database, from: string | undefined, to: string | undefined): ProfitLossReport {
   checkDates(from, to)
   const opening = from ? stockOf(lotStock(db, dayBefore(from))).valuePaisa : 0
   const closing = stockOf(lotStock(db, to ?? END)).valuePaisa
-  return buildProfitLoss(from ?? null, to ?? null, bookTotals(db, from ?? BEGINNING, to ?? END), opening, closing)
+  return buildProfitLoss(
+    from ?? null,
+    to ?? null,
+    bookTotals(db, from ?? BEGINNING, to ?? END),
+    opening,
+    closing,
+    unratedCount(db, from ?? BEGINNING, to ?? END)
+  )
 }
 
 export function balanceSheet(db: Database.Database, asOf: string): BalanceSheetReport {
   checkAsOf(asOf)
   const t = bookTotals(db, BEGINNING, asOf)
-  return buildBalanceSheet(asOf, partyTotals(db, asOf).map(outstandingRow), stockOf(lotStock(db, asOf)), t)
+  return buildBalanceSheet(
+    asOf,
+    partyTotals(db, asOf).map(outstandingRow),
+    stockOf(lotStock(db, asOf)),
+    t,
+    unratedCount(db, BEGINNING, asOf)
+  )
 }
 
 /** Every payment (any account) and expense between two dates, as money in / out. */
@@ -210,7 +244,8 @@ export function dashboard(db: Database.Database, asOf: string): DashboardReport 
     bs,
     rows,
     cashAndBank(db, asOf),
-    stock
+    stock,
+    { unratedCount: unratedCount(db, BEGINNING, asOf), awaiting: awaitingSlips(db, asOf) }
   )
 }
 

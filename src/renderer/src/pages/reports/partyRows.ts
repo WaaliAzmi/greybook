@@ -25,7 +25,11 @@ const NO_ACTIVITY: Omit<PartyActivity, 'partyId'> = {
   brokerPaidCount: 0,
   lastBrokerPaidDate: null,
   allPaymentCount: 0,
-  lastPaymentDate: null
+  lastPaymentDate: null,
+  purchaseAwaitingCount: 0,
+  purchaseAvgSlipDays: null,
+  saleAwaitingCount: 0,
+  saleAvgSlipDays: null
 }
 
 /** Every party (balances + counts); `keep` picks the ones this list shows. */
@@ -73,6 +77,7 @@ export function tradeParties(kind: TradeKind, view: BalanceView = 'type'): Party
   const net = (r: PartyRow): number => (sale ? r.saleNetMetersCm : r.purchaseNetMetersCm)
   const total = (r: PartyRow): number => (sale ? r.salesPaisa : r.purchasesPaisa)
   const settled = (r: PartyRow): number => (sale ? r.receivedPaisa : r.paidPaisa)
+  const awaiting = (r: PartyRow): number => (sale ? r.saleAwaitingCount : r.purchaseAwaitingCount)
   const balance = balanceOf(sale ? 'customer' : 'supplier', view)
   return {
     keep: (r) => count(r) > 0,
@@ -80,6 +85,8 @@ export function tradeParties(kind: TradeKind, view: BalanceView = 'type'): Party
       { header: sale ? 'Customer' : 'Supplier', type: 'text', value: (r) => r.name },
       { header: 'Phone', type: 'text', value: (r) => r.phone },
       { header: 'Entries', type: 'int', value: count },
+      { header: 'Awaiting slip', type: 'int', value: (r) => awaiting(r) || null },
+      { header: 'Avg days to slip', type: 'int', value: (r) => (sale ? r.saleAvgSlipDays : r.purchaseAvgSlipDays) },
       { header: 'Net Meters', type: 'meters', value: net },
       { header: 'Total with GST', type: 'money', value: total },
       { header: sale ? 'Received' : 'Paid', type: 'money', value: settled },
@@ -88,10 +95,11 @@ export function tradeParties(kind: TradeKind, view: BalanceView = 'type'): Party
     totals: (rows) => ({
       0: `Total (${rows.length})`,
       2: sum(rows, count),
-      3: sum(rows, net),
-      4: sum(rows, total),
-      5: sum(rows, settled),
-      6: sum(rows, balance)
+      3: sum(rows, awaiting),
+      5: sum(rows, net),
+      6: sum(rows, total),
+      7: sum(rows, settled),
+      8: sum(rows, balance)
     }),
     balance
   }

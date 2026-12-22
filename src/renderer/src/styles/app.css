@@ -446,6 +446,10 @@ button.primary.busy::after { border-color: rgba(255, 255, 255, 0.45); border-top
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 10.5px; font-weight: 600; line-height: 16px; vertical-align: 1px; white-space: nowrap; }
 .tag-paid { background: #fdecea; color: #b42318; }
 .tag-received { background: #e3f3ea; color: #1f7a4d; }
+.tag-waiting { background: #fff4dc; color: #8a5a00; }
+.tag-bill { background: #e8eefc; color: #2f4fa8; }
+.tag-cancelled { background: #eceff3; color: #5b6574; }
+.no-rate-note { margin: 10px 0 0; }
 .report td .tag { font-size: 10px; }
 
 /* lists you pick from (Party Ledger, Lot Report, Investor Statement) */
@@ -491,3 +495,16 @@ table.grid tbody tr.clickable:hover { background: var(--accent-soft); }
 @media (max-width: 1000px) {
   .dash-grid.cols-2, .dash-grid.cols-3, .dash-grid.cols-stock { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- bills ---------- */
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.segmented button { border: 0; border-radius: 0; background: transparent; }
+.segmented button + button { border-left: 1px solid var(--border); }
+.segmented button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.pick-table { max-height: 320px; overflow: auto; }
+.bill-form { margin-top: 12px; }
+.bill-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.bill-head .grow { flex: 1; }
+.bill-preview { max-height: 62vh; overflow: auto; }
+.dash-warning { margin: 0 0 14px; padding: 10px 14px; border-radius: 8px; background: #fff4dc; color: #8a5a00; border: 1px solid #f3d28b; }
+.report-warning { margin: 10px 0; padding: 8px 12px; border-radius: 8px; background: #fff4dc; color: #8a5a00; border: 1px solid #f3d28b; font-size: 13px; }

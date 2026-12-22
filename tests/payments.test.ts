@@ -283,7 +283,11 @@ describe('party activity (the party lists)', () => {
       brokerPaidCount: 0,
       lastBrokerPaidDate: null,
       allPaymentCount: 2,
-      lastPaymentDate: '2026-04-20'
+      lastPaymentDate: '2026-04-20',
+      purchaseAwaitingCount: 0,
+      purchaseAvgSlipDays: null,
+      saleAwaitingCount: 0,
+      saleAvgSlipDays: null
     })
     expect(rows[1]).toMatchObject({
       purchaseCount: 1,

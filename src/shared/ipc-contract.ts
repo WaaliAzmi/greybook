@@ -2,6 +2,11 @@ import type { ReportDoc } from './report'
 import type {
   AuthStatus,
   BackupResult,
+  Bill,
+  BillCandidates,
+  BillDetail,
+  BillFilter,
+  BillInput,
   BalanceSheetReport,
   CashBookKind,
   CashBookReport,
@@ -89,6 +94,12 @@ export interface ApiMethods {
   'entries.update': (input: TradeEntryInput & { id: number }) => TradeEntry
   'entries.delete': (input: { id: number }) => void
   'entries.lotInUse': (input: { kind: TradeKind; lotNo: number; excludeId?: number }) => boolean
+
+  'bills.page': (input: BillFilter & PageQuery) => PageOf<Bill>
+  'bills.get': (input: { id: number }) => BillDetail
+  'bills.candidates': (input: { kind: TradeKind; partyId: number }) => BillCandidates
+  'bills.create': (input: BillInput) => BillDetail
+  'bills.cancel': (input: { id: number }) => BillDetail
 
   /** attach purchases to an investor, or change the investor's share of them */
   'investments.attach': (input: { investorId: number; items: { entryId: number; shareBp: number }[] }) => void

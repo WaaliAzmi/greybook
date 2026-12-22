@@ -46,6 +46,8 @@ export interface ReportSection {
   rows: ReportRow[]
   totals?: ReportRow
   emptyText?: string
+  /** a label / value table (a bill's party and details): no column headings */
+  hideHeader?: boolean
 }
 
 export interface ReportDoc {
@@ -58,6 +60,10 @@ export interface ReportDoc {
   notes?: string[]
   /** suggested file name, without extension */
   fileName: string
+  /** print the business NTN / STRN under its name (bills) */
+  showBusinessNtn?: boolean
+  /** Print and PDF only (bills): no Excel button */
+  noExcel?: boolean
 }
 
 /** Header info printed at the top of exported reports. */
@@ -65,7 +71,18 @@ export interface ReportHeader {
   businessName: string
   businessAddress: string
   businessPhone: string
+  /** NTN / STRN from Settings; printed only on documents that ask for it */
+  businessNtn?: string
   printedOn: string
+}
+
+/** The line under the business name: address, phone, and the NTN when the document asks for it. */
+export function businessLine(header: ReportHeader, doc: Pick<ReportDoc, 'showBusinessNtn'>): string[] {
+  return [
+    header.businessAddress,
+    header.businessPhone,
+    doc.showBusinessNtn && header.businessNtn ? `NTN / STRN: ${header.businessNtn}` : ''
+  ].filter(Boolean)
 }
 
 export function isNumericType(t: ColType): boolean {

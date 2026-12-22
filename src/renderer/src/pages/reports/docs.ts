@@ -1,5 +1,5 @@
 /** Turn report data into ReportDocs. The same doc is shown on screen, printed and exported. */
-import { formatDate, formatLongDate } from '@shared/dates'
+import { formatDate, formatLongDate, slipDaysOf, today } from '@shared/dates'
 import { formatRs } from '@shared/money'
 import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared/report'
 import {
@@ -170,12 +170,16 @@ export function registerDoc(
   from: string | null,
   to: string | null,
   filterText: string[],
-  /** whose register (a party's name), and the lot / quality it is filtered to, for the file name */
-  names: { party: string | null; lot?: string | null; quality?: string | null } = { party: null }
+  /** whose register (a party's name), and the Reference / lot / quality it is filtered to, for the file name */
+  names: { party: string | null; reference?: string | null; lot?: string | null; quality?: string | null } = { party: null }
 ): ReportDoc {
   const isSale = kind === 'sale'
+  const asOf = today()
   const columns = [
-    col('date', 'Date', 'date'),
+    col('ref', 'Reference'),
+    col('temp', 'Temp. slip', 'date'),
+    col('orig', 'Original slip', 'date'),
+    col('days', 'Days', 'int'),
     col('lot', 'Lot No.', 'int'),
     ...(isSale ? [col('po', 'PO')] : []),
     col('party', isSale ? 'Customer' : 'Supplier'),
@@ -193,9 +197,16 @@ export function registerDoc(
   ]
   const rows = entries.map(
     (e): ReportRow => ({
-      tags: e.paidInFull ? { lot: paidTag(kind) } : undefined,
+      tags: {
+        ...(e.paidInFull ? { lot: paidTag(kind) } : {}),
+        ...(e.originalSlipDate === null ? { days: 'Waiting' } : {}),
+        ...(e.billNo ? { ref: e.billNo } : {})
+      },
       cells: {
-        date: e.date,
+        ref: e.reference,
+        temp: e.tempSlipDate,
+        orig: e.originalSlipDate,
+        days: slipDaysOf(e, asOf),
         lot: e.lotNo,
         po: e.po,
         party: e.partyName,
@@ -214,8 +225,14 @@ export function registerDoc(
     })
   )
   const title = isSale ? 'Sales Register' : 'Purchase Register'
+  const waiting = entries.filter((e) => e.originalSlipDate === null).length
+  const unrated = entries.filter((e) => e.ratePaisa === null).length
   return {
     title,
+    notes: [
+      ...(waiting ? [`${waiting} waiting for the original slip: Days is the days so far, to ${formatDate(asOf)}.`] : []),
+      ...(unrated ? [`${unrated} without a rate yet: their meters count, their amount is 0 until the rate is entered.`] : [])
+    ],
     subtitle: [periodText(from, to) ?? 'All entries', ...filterText],
     landscape: true,
     sections: [
@@ -240,6 +257,7 @@ export function registerDoc(
     fileName: fileName(
       title,
       names.party ?? (isSale ? 'All customers' : 'All suppliers'),
+      names.reference && `Ref ${names.reference}`,
       names.lot && `Lot ${names.lot}`,
       names.quality,
       fileDates(from, to)
@@ -497,6 +515,7 @@ export function lotDoc(r: LotReport): ReportDoc {
     heading: kind === 'purchase' ? 'Purchase' : 'Sale',
     columns: [
       col('date', 'Date', 'date'),
+      col('ref', 'Reference'),
       col('party', kind === 'purchase' ? 'Supplier' : 'Customer'),
       ...(kind === 'sale' ? [col('po', 'PO')] : []),
       col('quality', 'Quality'),
@@ -512,6 +531,7 @@ export function lotDoc(r: LotReport): ReportDoc {
       tags: e.paidInFull ? { party: paidTag(kind) } : undefined,
       cells: {
         date: e.date,
+        ref: e.reference,
         party: e.partyName,
         quality: e.qualityName,
         po: e.po,

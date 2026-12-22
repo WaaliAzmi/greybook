@@ -65,6 +65,27 @@ export function dayBefore(iso: string): string {
   return toIsoDate(new Date(y, m - 1, d - 1))
 }
 
+/** Whole days from one ISO date to another (negative if `to` is earlier). */
+export function daysBetween(from: string, to: string): number {
+  const utc = (iso: string): number => {
+    const [y, m, d] = iso.split('-').map(Number) as [number, number, number]
+    return Date.UTC(y, m - 1, d)
+  }
+  return Math.round((utc(to) - utc(from)) / 86_400_000)
+}
+
+/**
+ * Days from the temporary to the original slip; while still waiting, the days so far (to `asOf`).
+ * Null when there is no temporary slip.
+ */
+export function slipDaysOf(
+  e: { slipDays: number | null; tempSlipDate: string | null; originalSlipDate: string | null },
+  asOf: string
+): number | null {
+  if (e.slipDays !== null) return e.slipDays
+  return e.originalSlipDate === null && e.tempSlipDate !== null ? Math.max(0, daysBetween(e.tempSlipDate, asOf)) : null
+}
+
 /** 'YYYY-MM-DD' that is a real calendar date. */
 export function isIsoDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
