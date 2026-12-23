@@ -6,7 +6,7 @@ import logoOnDark from '../../assets/logo-on-dark.png'
 export interface NavItem {
   to: string
   label: string
-  /** shown to admins only */
+  /** shown to admins only (the 'user' role doesn't see the dashboard, investors, reports or statements) */
   admin?: boolean
   /** a coloured marker: red for purchases, green for sales */
   tone?: 'purchase' | 'sale'
@@ -21,7 +21,7 @@ export const DESKTOP_ADMIN_NAV: NavItem[] = [
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Overview',
-    items: [{ to: '/dashboard', label: 'Dashboard' }]
+    items: [{ to: '/dashboard', label: 'Dashboard', admin: true }]
   },
   {
     group: 'Entries',
@@ -32,7 +32,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/payments/received', label: 'Payments Received' },
       { to: '/payments/paid', label: 'Payments Paid' },
       { to: '/parties', label: 'Parties' },
-      { to: '/investors', label: 'Investors' },
+      { to: '/investors', label: 'Investors', admin: true },
       { to: '/brokers', label: 'Brokers' },
       { to: '/expenses', label: 'Expenses' },
       { to: '/qualities', label: 'Qualities' }
@@ -41,24 +41,24 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Reports',
     items: [
-      { to: '/reports/ledger', label: 'Party Ledger' },
-      { to: '/reports/sales', label: 'Sales Register', tone: 'sale' },
-      { to: '/reports/purchases', label: 'Purchase Register', tone: 'purchase' },
-      { to: '/reports/payments', label: 'Payments Ledger' },
-      { to: '/reports/outstanding', label: 'Outstanding Summary' },
-      { to: '/reports/lot', label: 'Lot Report' },
-      { to: '/reports/investor', label: 'Investor Statement' },
-      { to: '/reports/expenses', label: 'Expense Report' }
+      { to: '/reports/ledger', label: 'Party Ledger', admin: true },
+      { to: '/reports/sales', label: 'Sales Register', tone: 'sale', admin: true },
+      { to: '/reports/purchases', label: 'Purchase Register', tone: 'purchase', admin: true },
+      { to: '/reports/payments', label: 'Payments Ledger', admin: true },
+      { to: '/reports/outstanding', label: 'Outstanding Summary', admin: true },
+      { to: '/reports/lot', label: 'Lot Report', admin: true },
+      { to: '/reports/investor', label: 'Investor Statement', admin: true },
+      { to: '/reports/expenses', label: 'Expense Report', admin: true }
     ]
   },
   {
     group: 'Statements',
     items: [
-      { to: '/statements/profit-loss', label: 'Profit & Loss' },
-      { to: '/statements/balance-sheet', label: 'Balance Sheet' },
-      { to: '/statements/trial-balance', label: 'Trial Balance' },
-      { to: '/statements/cash-book', label: 'Cash & Bank Book' },
-      { to: '/statements/gst', label: 'GST Summary' }
+      { to: '/statements/profit-loss', label: 'Profit & Loss', admin: true },
+      { to: '/statements/balance-sheet', label: 'Balance Sheet', admin: true },
+      { to: '/statements/trial-balance', label: 'Trial Balance', admin: true },
+      { to: '/statements/cash-book', label: 'Cash & Bank Book', admin: true },
+      { to: '/statements/gst', label: 'GST Summary', admin: true }
     ]
   }
 ]
@@ -75,6 +75,8 @@ export function AppShell({
 }): ReactNode {
   const { user, settings, lock, logout } = useApp()
   const groups = [...NAV, { group: 'Admin', items: adminNav }]
+    .map((g) => ({ ...g, items: g.items.filter((i) => !i.admin || user.role === 'admin') }))
+    .filter((g) => g.items.length > 0)
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -86,9 +88,7 @@ export function AppShell({
           {groups.map((g) => (
             <div key={g.group} className="nav-group">
               <div className="nav-title">{g.group}</div>
-              {g.items
-                .filter((i) => !i.admin || user.role === 'admin')
-                .map((i) => (
+              {g.items.map((i) => (
                   <NavLink key={i.to} to={i.to} className={({ isActive }) => [isActive ? 'active' : '', i.tone ? `tone-${i.tone}` : ''].join(' ').trim()}
                   >
                     {i.label}

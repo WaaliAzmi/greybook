@@ -144,7 +144,7 @@ const TYPE_HINT: Record<PartyType, string> = {
 }
 
 function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: () => void }): ReactNode {
-  const { toast } = useApp()
+  const { toast, user } = useApp()
   const navigate = useNavigate()
   const p = props.party
   const [name, setName] = useState(p?.name ?? '')
@@ -273,7 +273,7 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
         )}
         {formError && <div className="form-error">{formError}</div>}
         <div className="actions">
-          {p && hasType(p, 'investor') ? (
+          {p && hasType(p, 'investor') && user.role === 'admin' ? (
             <button type="button" onClick={() => navigate(`/investors?id=${p.id}`)}>
               Open investments
             </button>
