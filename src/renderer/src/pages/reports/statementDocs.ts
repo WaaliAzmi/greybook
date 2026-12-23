@@ -1,6 +1,6 @@
 /** Financial statements as ReportDocs: shown on screen, printed and exported like every other report. */
 import { formatDate } from '@shared/dates'
-import { formatRs } from '@shared/money'
+import { formatMeters, formatRs } from '@shared/money'
 import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared/report'
 import {
   PAYMENT_MODE_LABEL,
@@ -10,6 +10,7 @@ import {
   type ExpenseReport,
   type GstSummaryReport,
   type ProfitLossReport,
+  type StockMatch,
   type TrialBalanceReport
 } from '@shared/types'
 import { fileAsOf, fileDates, fileName, periodText } from './docs'
@@ -33,6 +34,40 @@ export function unratedNote(n: number): string[] {
     : []
 }
 
+const MATCHED_BY: Record<StockMatch['how'], string> = {
+  stockFrom: '"Stock from" on the sale',
+  sameMeters: 'Remarks name the supplier; same meters',
+  supplierNamed: "Remarks name the supplier; its oldest stock"
+}
+
+/** Sales that took stock by their "Stock from" or Remarks, not by Lot No. or oldest stock first. */
+function stockMatchSection(r: ProfitLossReport): ReportSection {
+  const list = [...r.stockMatches].sort((a, b) => a.date.localeCompare(b.date) || a.entryId - b.entryId)
+  return {
+    heading: 'Stock matched by "Stock from" or Remarks',
+    columns: [
+      col('date', 'Sale date', 'date'),
+      col('party', 'Sold to'),
+      col('quality', 'Quality'),
+      col('meters', 'Meters', 'meters'),
+      col('supplier', 'Taken from'),
+      col('bought', 'Purchase date', 'date'),
+      col('how', 'Matched by')
+    ],
+    rows: list.map((x) => ({
+      cells: {
+        date: x.date,
+        party: x.partyName,
+        quality: x.quality ?? '',
+        meters: x.metersCm,
+        supplier: x.supplier,
+        bought: x.purchaseDate,
+        how: MATCHED_BY[x.how]
+      }
+    }))
+  }
+}
+
 export function profitLossDoc(r: ProfitLossReport): ReportDoc {
   const net = r.netProfitPaisa
   const rows: ReportRow[] = [
@@ -41,6 +76,9 @@ export function profitLossDoc(r: ProfitLossReport): ReportDoc {
     line('   Opening stock', r.openingStockPaisa),
     line('   Add: Purchases (without GST)', r.purchasesPaisa),
     line('   Less: Closing stock', -r.closingStockPaisa),
+    ...(r.beyondStockPaisa
+      ? [line(`   Add: ${formatMeters(r.beyondStockCm)} m sold beyond recorded stock (at the quality's average rate)`, r.beyondStockPaisa)]
+      : []),
     line('   Cost of sales', null, -r.costOfSalesPaisa),
     line(r.grossProfitPaisa >= 0 ? 'Gross Profit' : 'Gross Loss', null, r.grossProfitPaisa, 'bold'),
     line('Expenses', null, null, 'bold'),
@@ -58,12 +96,13 @@ export function profitLossDoc(r: ProfitLossReport): ReportDoc {
         columns: [col('item', 'Particulars'), col('amount', 'Rs', 'money'), col('total', 'Rs', 'money')],
         rows,
         totals: line(net >= 0 ? 'Net Profit' : 'Net Loss', null, net, 'bold')
-      }
+      },
+      ...(r.stockMatches.length ? [stockMatchSection(r)] : [])
     ],
     notes: [
       ...unratedNote(r.unratedCount),
       'All amounts are without GST; GST is shown on the Balance Sheet and the GST Summary.',
-      'Stock is the unsold meters of each lot at that lot\'s purchase cost. Purchases without a Lot No. count as used in the period.',
+      'Stock is valued at purchase cost. A sale takes its "Stock from" purchase first (held back for it from other sales), then its lot, then the supplier its Remarks name, then the oldest stock of its quality (cloth bought for that customer first). Quality names that differ only in spaces, dots or capitals count as one quality.',
       ...(r.expenses.length === 0 && !r.brokeragePaisa && !r.investorProfitPaisa ? ['No expenses in this period.'] : [])
     ],
     fileName: fileName('Profit and Loss', fileDates(r.from, r.to))
@@ -102,21 +141,23 @@ export function balanceSheetDoc(r: BalanceSheetReport): ReportDoc {
     emptyText: 'None'
   })
   const stock: ReportSection = {
-    heading: 'Stock by lot',
+    heading: 'Stock by lot (purchases without a Lot No. by quality)',
     columns: [
       col('lot', 'Lot No.', 'int'),
+      col('quality', 'Quality'),
       col('bought', 'Purchased (net m)', 'meters'),
       col('sold', 'Sold (m)', 'meters'),
       col('left', 'Unsold (m)', 'meters'),
-      col('cost', 'Lot cost w/o GST', 'money'),
+      col('cost', 'Cost w/o GST', 'money'),
       col('value', 'Stock value', 'money')
     ],
     rows: r.stock.map((s) => ({
-      cells: { lot: s.lotNo, bought: s.purchasedNetCm, sold: s.soldCm, left: s.remainingCm, cost: s.costPaisa, value: s.valuePaisa }
+      cells: { lot: s.lotNo, quality: s.lotNo === null ? `${s.quality ?? ''} (no Lot No.)` : s.quality, bought: s.purchasedNetCm, sold: s.soldCm, left: s.remainingCm, cost: s.costPaisa, value: s.valuePaisa }
     })),
     totals: {
       cells: {
         lot: null,
+        quality: 'Total',
         bought: sum(r.stock, (s) => s.purchasedNetCm),
         sold: sum(r.stock, (s) => s.soldCm),
         left: sum(r.stock, (s) => s.remainingCm),

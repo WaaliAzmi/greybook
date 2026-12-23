@@ -1,6 +1,8 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { calculateTrade, shareOf } from '@shared/calc'
-import { daysBetween, today } from '@shared/dates'
+import { daysBetween, formatDate, today } from '@shared/dates'
+import { partyNamedIn } from '@shared/partyMatch'
+import { sameQualityKey } from '@shared/statements'
 import { baseGstRate, effectiveGstRate } from '@shared/gst'
 import {
   formatAmount,
@@ -46,6 +48,8 @@ interface FormState {
   /** override rate text; only used when gstOverride is on */
   gstPct: string
   remarks: string
+  /** sales: the purchase its cloth came from; null = matched automatically */
+  stockFromId: number | null
   investors: InvestorRowState[]
 }
 
@@ -67,6 +71,7 @@ const fromEntry = (e: TradeEntry): FormState => ({
   gstOverride: false,
   gstPct: '',
   remarks: e.remarks ?? '',
+  stockFromId: e.stockFromEntryId,
   investors: e.investors.map((i) => ({ investorId: i.investorId, share: toEditText(i.shareBp) }))
 })
 
@@ -86,6 +91,7 @@ const blank = (keep?: Partial<FormState>): FormState => ({
   gstOverride: false,
   gstPct: '',
   remarks: '',
+  stockFromId: null,
   investors: [],
   ...keep
 })
@@ -212,6 +218,7 @@ export function TradeEntryForm(props: {
       gstApplicable: f.gstApplicable,
       gstRateBp: f.gstApplicable ? gstRateBp! : 0,
       remarks: f.remarks.trim() || null,
+      stockFromEntryId: isSale ? f.stockFromId : undefined,
       investors: isSale
         ? undefined
         : f.investors.map((r) => ({ investorId: r.investorId!, shareBp: parsePercent(r.share)! }))
@@ -436,6 +443,16 @@ export function TradeEntryForm(props: {
           </Field>
         </div>
 
+        {isSale && (
+          <StockFrom
+            value={f.stockFromId}
+            onChange={(id) => set('stockFromId', id)}
+            saleDate={(f.originalSlipDate.trim() || f.tempSlipDate.trim()) ?? ''}
+            quality={props.qualities.find((q) => q.id === f.qualityId)?.name ?? null}
+            remarks={f.remarks}
+          />
+        )}
+
         {!isSale && (
           <div className="investors-box">
             <div className="investors-head">
@@ -499,5 +516,76 @@ export function TradeEntryForm(props: {
         </div>
       </Form>
     </Modal>
+  )
+}
+
+/**
+ * A sale's "Stock from": the purchase its cloth came from. Left on Automatic, stock comes from its
+ * Lot No., the supplier its Remarks name, else the oldest stock of its quality. Purchases of the
+ * sale's quality, from the supplier its Remarks name, come first; newest first.
+ */
+function StockFrom(props: {
+  value: number | null
+  onChange: (id: number | null) => void
+  /** the date the sale is filed under; only purchases on or before it can be picked */
+  saleDate: string
+  quality: string | null
+  remarks: string
+}): ReactNode {
+  const [purchases, setPurchases] = useState<TradeEntry[] | null>(null)
+  useEffect(() => {
+    let live = true
+    call('entries.list', { kind: 'purchase' })
+      .then((list) => live && setPurchases(list))
+      .catch(() => live && setPurchases([]))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const options = useMemo(() => {
+    const list = (purchases ?? []).filter((p) => !props.saleDate || p.date <= props.saleDate || p.id === props.value)
+    const qk = props.quality ? sameQualityKey(props.quality) : null
+    const named = partyNamedIn(props.remarks, list.map((p) => p.partyName))
+    const rank = (p: TradeEntry): number =>
+      (qk !== null && p.qualityName !== null && sameQualityKey(p.qualityName) === qk ? 0 : 2) + (p.partyName === named ? 0 : 1)
+    return [...list].sort((a, b) => rank(a) - rank(b) || b.date.localeCompare(a.date) || b.id - a.id)
+  }, [purchases, props.saleDate, props.quality, props.remarks, props.value])
+
+  const label = (p: TradeEntry): string =>
+    [
+      formatDate(p.date),
+      p.partyName,
+      p.lotNo === null ? null : `Lot ${p.lotNo}`,
+      p.qualityName,
+      `${formatMeters(p.netMetersCm)} m`,
+      props.saleDate && p.date > props.saleDate ? '(dated after the sale)' : null
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+  return (
+    <Field
+      label="Stock from"
+      className="span-2"
+      hint={
+        props.value === null
+          ? 'Automatic: its Lot No., then the supplier named in Remarks, then the oldest stock of its quality'
+          : 'This purchase is held back for this sale and used first for its cost'
+      }
+    >
+      <select
+        value={props.value ?? ''}
+        onChange={(e) => props.onChange(e.target.value ? Number(e.target.value) : null)}
+        disabled={purchases === null}
+      >
+        <option value="">{purchases === null ? 'Loading purchases…' : 'Automatic'}</option>
+        {options.map((p) => (
+          <option key={p.id} value={p.id}>
+            {label(p)}
+          </option>
+        ))}
+      </select>
+    </Field>
   )
 }

@@ -138,6 +138,11 @@ export interface TradeEntryInput {
   gstRateBp: number
   remarks: string | null
   /**
+   * Sales only: the purchase this sale's cloth came from, when the user sets it. Stock is taken from
+   * it first, before the Lot No. and Remarks. Omitted on update = leave it as it is.
+   */
+  stockFromEntryId?: number | null
+  /**
    * Purchases only: the investors funding it (shares add up to at most 100%; the rest is the
    * business's own money). Omitted on update = leave the investors as they are.
    */
@@ -145,8 +150,10 @@ export interface TradeEntryInput {
 }
 
 export interface TradeEntry
-  extends Omit<TradeEntryInput, 'investors' | 'date' | 'tempSlipDate' | 'originalSlipDate' | 'reference'> {
+  extends Omit<TradeEntryInput, 'investors' | 'date' | 'tempSlipDate' | 'originalSlipDate' | 'reference' | 'stockFromEntryId'> {
   id: number
+  /** sales only: the purchase set as its "Stock from"; null = matched automatically */
+  stockFromEntryId: number | null
   /** the date the entry is filed under: the original slip date, else the temporary slip date */
   date: string
   tempSlipDate: string | null
@@ -592,13 +599,52 @@ export interface InvestorReport {
 
 /** One lot's unsold cloth: purchased net meters − sold meters, at the lot's purchase rate (w/o GST). */
 export interface StockLine {
-  lotNo: number
+  /** null: purchases of one quality without a Lot No. */
+  lotNo: number | null
+  /** the line's qualities, " / " between them */
+  quality: string | null
   purchasedNetCm: number
   soldCm: number
   remainingCm: number
   /** purchases of the lot without GST */
   costPaisa: number
   valuePaisa: number
+}
+
+/** A sale (or part of one) with no recorded stock of its quality left when it was made. */
+export interface BeyondStockLine {
+  entryId: number
+  date: string
+  lotNo: number | null
+  quality: string | null
+  partyName: string
+  metersCm: number
+  /** the quality's average purchase rate per meter so far, without GST */
+  ratePaisa: number
+  costPaisa: number
+}
+
+/**
+ * Stock a sale took from a purchase chosen by its "Stock from" or by its Remarks, rather than by Lot No.
+ * or oldest stock first. One line per sale and source.
+ */
+export interface StockMatch {
+  /** the sale */
+  entryId: number
+  date: string
+  partyName: string
+  quality: string | null
+  metersCm: number
+  /** the purchase's party */
+  supplier: string
+  /** the purchase, when one purchase was picked ('stockFrom', 'sameMeters') */
+  purchaseId: number | null
+  purchaseDate: string | null
+  /**
+   * stockFrom: the sale's "Stock from"; sameMeters: Remarks name the supplier and a purchase of the
+   * same meters within 30 days before; supplierNamed: Remarks name the supplier, oldest of its stock
+   */
+  how: 'stockFrom' | 'sameMeters' | 'supplierNamed'
 }
 
 export interface ProfitLossReport {
@@ -609,7 +655,12 @@ export interface ProfitLossReport {
   openingStockPaisa: number
   purchasesPaisa: number
   closingStockPaisa: number
-  /** opening stock + purchases − closing stock */
+  /** meters sold in the period beyond the recorded stock of their quality, at the quality's average rate */
+  beyondStockPaisa: number
+  beyondStockCm: number
+  /** sales in the period that took stock by their "Stock from" or Remarks */
+  stockMatches: StockMatch[]
+  /** opening stock + purchases − closing stock + sold beyond stock */
   costOfSalesPaisa: number
   grossProfitPaisa: number
   expenses: { name: string; amountPaisa: number }[]

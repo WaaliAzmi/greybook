@@ -13,11 +13,9 @@ import {
   buildProfitLoss,
   buildTrialBalance,
   inBook,
-  stockByQuality,
-  stockOf,
+  valueStock,
   type BookTotals,
-  type LotStockInput,
-  type QualityLotInput
+  type StockMove
 } from '@shared/statements'
 import { PAYMENT_ACCOUNT_LABEL } from '@shared/types'
 import type {
@@ -45,19 +43,44 @@ function checkAsOf(asOf: string): void {
   if (!isIsoDate(asOf)) throw new AppError('Select a valid date.')
 }
 
-/** Each lot's purchases (net meters, cost w/o GST) and sold meters up to a date. */
-export function lotStock(db: Database.Database, asOf: string): LotStockInput[] {
+/** Every purchase and sale, for valueStock (which needs them all for the "Stock from" holds). */
+export function stockMoves(db: Database.Database): StockMove[] {
   return (
     db
       .prepare(
-        `SELECT lot_no,
-           SUM(CASE WHEN kind='purchase' THEN net_meters_cm ELSE 0 END) AS pnet,
-           SUM(CASE WHEN kind='purchase' THEN amount_ex_gst_paisa ELSE 0 END) AS pex,
-           SUM(CASE WHEN kind='sale' THEN meters_cm ELSE 0 END) AS sold
-         FROM trade_entries WHERE lot_no IS NOT NULL AND date <= @asOf GROUP BY lot_no`
+        `SELECT e.id, e.kind, e.date, e.lot_no, e.quality_id, q.name AS quality, p.name AS party,
+           CASE WHEN e.kind='purchase' THEN e.net_meters_cm ELSE e.meters_cm END AS cm,
+           CASE WHEN e.kind='purchase' THEN COALESCE(e.amount_ex_gst_paisa, 0) ELSE 0 END AS cost,
+           e.remarks, CASE WHEN e.kind='sale' THEN e.stock_from_entry_id END AS stock_from
+         FROM trade_entries e JOIN parties p ON p.id = e.party_id LEFT JOIN qualities q ON q.id = e.quality_id
+`
       )
-      .all({ asOf }) as { lot_no: number; pnet: number; pex: number; sold: number }[]
-  ).map((r) => ({ lotNo: r.lot_no, purchasedNetCm: r.pnet, purchasedExGstPaisa: r.pex, soldCm: r.sold }))
+      .all() as {
+      id: number
+      kind: 'purchase' | 'sale'
+      date: string
+      lot_no: number | null
+      quality_id: number | null
+      quality: string | null
+      party: string
+      cm: number
+      cost: number
+      remarks: string | null
+      stock_from: number | null
+    }[]
+  ).map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    date: r.date,
+    lotNo: r.lot_no,
+    qualityId: r.quality_id,
+    quality: r.quality,
+    partyName: r.party,
+    metersCm: r.cm,
+    costPaisa: r.cost,
+    remarks: r.remarks,
+    stockFromId: r.stock_from
+  }))
 }
 
 /** Sales, purchases, GST, expenses, brokerage and investors' profit between two dates. */
@@ -119,15 +142,18 @@ export function awaitingSlips(db: Database.Database, asOf: string): DashboardRep
 
 export function profitLoss(db: Database.Database, from: string | undefined, to: string | undefined): ProfitLossReport {
   checkDates(from, to)
-  const opening = from ? stockOf(lotStock(db, dayBefore(from))).valuePaisa : 0
-  const closing = stockOf(lotStock(db, to ?? END)).valuePaisa
+  const moves = stockMoves(db)
+  const opening = from ? valueStock(moves, dayBefore(from)).valuePaisa : 0
+  const closing = valueStock(moves, to ?? END)
   return buildProfitLoss(
     from ?? null,
     to ?? null,
     bookTotals(db, from ?? BEGINNING, to ?? END),
     opening,
-    closing,
-    unratedCount(db, from ?? BEGINNING, to ?? END)
+    closing.valuePaisa,
+    unratedCount(db, from ?? BEGINNING, to ?? END),
+    closing.beyond.filter((b) => !from || b.date >= from),
+    closing.matches.filter((x) => !from || x.date >= from)
   )
 }
 
@@ -137,7 +163,7 @@ export function balanceSheet(db: Database.Database, asOf: string): BalanceSheetR
   return buildBalanceSheet(
     asOf,
     partyTotals(db, asOf).map(outstandingRow),
-    stockOf(lotStock(db, asOf)),
+    valueStock(stockMoves(db), asOf),
     t,
     unratedCount(db, BEGINNING, asOf)
   )
@@ -214,29 +240,13 @@ export function trialBalance(db: Database.Database, asOf: string): TrialBalanceR
   return buildTrialBalance(asOf, partyTotals(db, asOf).map(outstandingRow), bookTotals(db, BEGINNING, asOf), cashAndBank(db, asOf))
 }
 
-/** Each lot's purchases and sales by quality up to a date (for stock by quality). */
-function qualityLots(db: Database.Database, asOf: string): QualityLotInput[] {
-  return (
-    db
-      .prepare(
-        `SELECT e.lot_no, q.name AS quality,
-           SUM(CASE WHEN e.kind='purchase' THEN e.net_meters_cm ELSE 0 END) AS pnet,
-           SUM(CASE WHEN e.kind='purchase' THEN e.amount_ex_gst_paisa ELSE 0 END) AS pex,
-           SUM(CASE WHEN e.kind='sale' THEN e.meters_cm ELSE 0 END) AS sold
-         FROM trade_entries e LEFT JOIN qualities q ON q.id = e.quality_id
-         WHERE e.lot_no IS NOT NULL AND e.date <= @asOf GROUP BY e.lot_no, e.quality_id`
-      )
-      .all({ asOf }) as { lot_no: number; quality: string | null; pnet: number; pex: number; sold: number }[]
-  ).map((r) => ({ lotNo: r.lot_no, quality: r.quality, purchasedNetCm: r.pnet, purchasedExGstPaisa: r.pex, soldCm: r.sold }))
-}
-
 /** The home page: this month's and this financial year's profit, balances and stock, as of a date. */
 export function dashboard(db: Database.Database, asOf: string): DashboardReport {
   checkAsOf(asOf)
   const rows = partyTotals(db, asOf).map(outstandingRow)
   const t = bookTotals(db, BEGINNING, asOf)
-  const stock = stockByQuality(qualityLots(db, asOf))
-  const bs = buildBalanceSheet(asOf, rows, stockOf(lotStock(db, asOf)), t)
+  const stock = valueStock(stockMoves(db), asOf)
+  const bs = buildBalanceSheet(asOf, rows, stock, t)
   return buildDashboard(
     asOf,
     profitLoss(db, monthStart(asOf), asOf),

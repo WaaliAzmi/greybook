@@ -12,7 +12,7 @@ import { getParty } from '../src/main/db/repos/parties'
 import { saveSettings, getSettings } from '../src/main/db/repos/settings'
 import type { PartyInput, PaymentAccount, PaymentInput, PartyType, TradeEntryInput } from '@shared/types'
 import { partyInput } from './partyInput'
-import { stockByQuality } from '@shared/statements'
+import { sameQualityKey, valueStock, type StockMove } from '@shared/statements'
 
 let db: Database.Database
 let quality: number
@@ -229,7 +229,7 @@ describe('financial statements', () => {
     const b = party('Broker', ['broker'])
     entry('purchase', s, { date: '2026-04-01', gstApplicable: true, gstRateBp: 1000 })
     entry('sale', c, { date: '2026-04-05', metersCm: 60000, ratePaisa: 15000, gstApplicable: true, gstRateBp: 1000 })
-    entry('purchase', s, { date: '2026-04-06', lotNo: null, metersCm: 1000 }) // no lot: counts as used, Rs 1,000
+    entry('purchase', s, { date: '2026-04-06', lotNo: null, metersCm: 1000 }) // no lot: stock of its quality, Rs 1,000
     pay('paid', 'trade', s, 5000000, { mode: 'cash' })
     pay('received', 'trade', c, 9900000, { mode: 'bank' })
     pay('received', 'investor', i, 20000000, { mode: 'bank' })
@@ -243,29 +243,30 @@ describe('financial statements', () => {
   it('profit & loss: sales less cost of what was sold (stock per lot), expenses, brokerage, investors\' profit', () => {
     book()
     const pl = statements.profitLoss(db, '2026-04-01', '2026-04-30')
-    // closing stock: lot 1 has 400 of 1000 m left at Rs 100 = Rs 40,000
+    // closing stock: lot 1 has 400 of 1000 m left at Rs 100 = Rs 40,000, plus the 10 m bought without a lot (Rs 1,000)
     expect(pl).toMatchObject({
       salesPaisa: 9000000,
       openingStockPaisa: 0,
       purchasesPaisa: 10000000 + 100000,
-      closingStockPaisa: 4000000,
-      costOfSalesPaisa: 6100000,
-      grossProfitPaisa: 2900000,
+      closingStockPaisa: 4100000,
+      beyondStockPaisa: 0,
+      costOfSalesPaisa: 6000000,
+      grossProfitPaisa: 3000000,
       expenses: [{ name: 'Rent', amountPaisa: 500000 }],
       expensesPaisa: 500000,
       brokeragePaisa: 100000,
       investorProfitPaisa: 300000,
-      netProfitPaisa: 2900000 - 500000 - 100000 - 300000
+      netProfitPaisa: 3000000 - 500000 - 100000 - 300000
     })
     // a later month starts with April's closing stock
-    expect(statements.profitLoss(db, '2026-05-01', '2026-05-31').openingStockPaisa).toBe(4000000)
+    expect(statements.profitLoss(db, '2026-05-01', '2026-05-31').openingStockPaisa).toBe(4100000)
   })
 
   it('balance sheet: what is owed each way, stock and GST; cash and capital as one balancing figure', () => {
     book()
     const bs = statements.balanceSheet(db, '2026-04-30')
     expect(bs).toMatchObject({
-      stockPaisa: 4000000,
+      stockPaisa: 4100000, // lot 1 Rs 40,000 + 10 m bought without a lot
       receivableFromCustomersPaisa: 0, // 99,000 sold with GST, 99,000 received
       payableToSuppliersPaisa: 1000000 + 11000000 + 100000 - 5000000,
       investorFundsPaisa: 20000000 + 300000,
@@ -337,34 +338,90 @@ describe('financial statements', () => {
       cashPaisa: 2000000 - 5600000,
       bankPaisa: 9900000 + 20000000,
       gstNetPaisa: -100000,
-      stockCm: 40000 + 50000,
+      stockCm: 40000 + 1000 + 50000,
       stockPaisa: bs.stockPaisa
     })
     expect(d.stockByQuality).toEqual([
       { quality: 'Lawn', remainingCm: 50000, valuePaisa: 5000000 },
-      { quality: 'Q', remainingCm: 40000, valuePaisa: 4000000 }
+      { quality: 'Q', remainingCm: 41000, valuePaisa: 4100000 }
     ])
   })
 })
 
-describe('stock by quality', () => {
-  it("shares each lot's stock among its qualities, adding up to the lot's value", () => {
-    // lot 5: 600 m of A and 400 m of B for Rs 1,000 in all; 300 m of A and 100 m of B sold → 600 m left, Rs 600
-    // lot 6: 100 m of C bought, 40 m sold as D (another quality): the 60 m left are C's
-    const r = stockByQuality([
-      { lotNo: 5, quality: 'A', purchasedNetCm: 60000, purchasedExGstPaisa: 60000, soldCm: 30000 },
-      { lotNo: 5, quality: 'B', purchasedNetCm: 40000, purchasedExGstPaisa: 40000, soldCm: 10000 },
-      { lotNo: 6, quality: 'C', purchasedNetCm: 10000, purchasedExGstPaisa: 10001, soldCm: 0 },
-      { lotNo: 6, quality: 'D', purchasedNetCm: 0, purchasedExGstPaisa: 0, soldCm: 4000 },
-      { lotNo: 7, quality: null, purchasedNetCm: 300, purchasedExGstPaisa: 1000, soldCm: 0 }
+describe('stock valuation: by lot, else first in first out by quality', () => {
+  let n = 0
+  const mv = (kind: 'purchase' | 'sale', date: string, lotNo: number | null, quality: 'A' | 'B', metersCm: number, costPaisa = 0): StockMove => ({
+    id: ++n,
+    kind,
+    date,
+    lotNo,
+    qualityId: quality === 'A' ? 1 : 2,
+    quality,
+    partyName: kind === 'purchase' ? 'Mill' : 'Shop',
+    metersCm,
+    costPaisa
+  })
+  // A: lot 1 1000 m at Rs 100, then 500 m without a lot at Rs 120. B: lot 2 200 m at Rs 200.
+  const moves = [
+    mv('purchase', '2026-01-01', 1, 'A', 100000, 10000000),
+    mv('purchase', '2026-01-05', null, 'A', 50000, 6000000),
+    mv('purchase', '2026-01-06', 2, 'B', 20000, 4000000),
+    mv('sale', '2026-01-10', null, 'A', 120000), // no lot: lot 1 (oldest A) then 200 m of the no-lot purchase
+    mv('sale', '2026-01-11', 1, 'A', 10000), // lot 1 is empty: the oldest A left
+    mv('sale', '2026-01-12', null, 'A', 30000), // 200 m left of A, 100 m beyond stock
+    mv('purchase', '2026-02-01', null, 'A', 100000, 9000000)
+  ]
+  const sale = (date: string) => moves.find((m) => m.kind === 'sale' && m.date === date)!
+
+  it('a sale without a lot takes the oldest stock of its quality, lots and no-lot purchases alike', () => {
+    const v = valueStock(moves, '2026-01-10')
+    expect(v.lines).toEqual([
+      { lotNo: 2, quality: 'B', purchasedNetCm: 20000, soldCm: 0, remainingCm: 20000, costPaisa: 4000000, valuePaisa: 4000000 },
+      { lotNo: null, quality: 'A', purchasedNetCm: 50000, soldCm: 20000, remainingCm: 30000, costPaisa: 6000000, valuePaisa: 3600000 }
     ])
-    expect(r.byQuality).toEqual([
-      { quality: 'A', remainingCm: 30000, valuePaisa: 30000 },
-      { quality: 'B', remainingCm: 30000, valuePaisa: 30000 },
-      { quality: 'C', remainingCm: 6000, valuePaisa: 6001 },
-      { quality: 'No quality', remainingCm: 300, valuePaisa: 1000 }
+    expect(v.valuePaisa).toBe(7600000)
+    expect(v.beyond).toEqual([])
+    expect(v.byQuality).toEqual([
+      { quality: 'B', remainingCm: 20000, valuePaisa: 4000000 },
+      { quality: 'A', remainingCm: 30000, valuePaisa: 3600000 }
     ])
-    expect(r.valuePaisa).toBe(r.byQuality.reduce((n, q) => n + q.valuePaisa, 0))
-    expect(r.remainingCm).toBe(66300)
+  })
+
+  it('meters with no stock of their quality left are costed at its average rate and listed', () => {
+    const v = valueStock(moves, '2026-01-31')
+    expect(v.valuePaisa).toBe(4000000) // only lot 2 (B) is left
+    // A's average so far: Rs 160,000 for 1500 m = Rs 106.67 / m; 100 m beyond stock
+    expect(v.beyond).toEqual([
+      { entryId: sale('2026-01-12').id, date: '2026-01-12', lotNo: null, quality: 'A', partyName: 'Shop', metersCm: 10000, ratePaisa: 10667, costPaisa: 1066667 }
+    ])
+    // a later purchase does not change an earlier date
+    expect(valueStock(moves, '2026-02-28').beyond).toEqual(v.beyond)
+    expect(valueStock(moves, '2026-02-28').valuePaisa).toBe(4000000 + 9000000)
+  })
+
+  it('a sale with a lot uses its lot first; a sale dated before its lot was bought takes older stock', () => {
+    const more = [...moves, mv('sale', '2026-02-02', 3, 'B', 5000), mv('purchase', '2026-02-03', 3, 'B', 10000, 1000000)]
+    const v = valueStock(more, '2026-02-28')
+    expect(v.lines.find((l) => l.lotNo === 2)).toMatchObject({ soldCm: 5000, remainingCm: 15000, valuePaisa: 3000000 })
+    expect(v.lines.find((l) => l.lotNo === 3)).toMatchObject({ soldCm: 0, remainingCm: 10000, valuePaisa: 1000000 })
+    const lotSale = valueStock([mv('purchase', '2026-03-01', 9, 'B', 10000, 2000000), mv('purchase', '2026-03-02', 8, 'B', 10000, 1000000), mv('sale', '2026-03-03', 8, 'B', 15000)], '2026-03-31')
+    // lot 8 first (100 m), the other 50 m from the oldest B (lot 9)
+    expect(lotSale.lines).toMatchObject([{ lotNo: 9, remainingCm: 5000, valuePaisa: 1000000 }])
+  })
+})
+
+describe('quality names that differ only in spaces, dots or capitals are one quality', () => {
+  const mv = (id: number, kind: 'purchase' | 'sale', qualityId: number, quality: string, metersCm: number, costPaisa = 0): StockMove => ({
+    id, kind, date: '2026-03-0' + id, lotNo: null, qualityId, quality, partyName: 'Demo Traders', metersCm, costPaisa
+  })
+  it('a sale of one spelling takes the stock bought under another', () => {
+    expect(sameQualityKey('30.30.76.64.102 PC AL')).toBe(sameQualityKey('30.30.76.64.102.pc  al'))
+    expect(sameQualityKey('30.30.76.64.102 PC AL')).not.toBe(sameQualityKey('30.30.76.64.105 PC AL'))
+    const v = valueStock(
+      [mv(1, 'purchase', 7, '30.30.76.64.102.PC AL', 100000, 10000000), mv(2, 'sale', 8, '30.30.76.64.102 PC AL', 60000)],
+      '2026-03-31'
+    )
+    expect(v.beyond).toEqual([])
+    expect(v.byQuality).toEqual([{ quality: '30.30.76.64.102.PC AL', remainingCm: 40000, valuePaisa: 4000000 }])
   })
 })

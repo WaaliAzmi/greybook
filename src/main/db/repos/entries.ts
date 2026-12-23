@@ -29,6 +29,7 @@ interface EntryRow {
   gst_amount_paisa: number
   amount_inc_gst_paisa: number
   remarks: string | null
+  stock_from_entry_id: number | null
   paid_in_full: number
   bill_id: number | null
   bill_number: number | null
@@ -44,6 +45,7 @@ export const mapEntry = (r: EntryRow): TradeEntry => ({
   tempSlipDate: r.temp_slip_date,
   originalSlipDate: r.original_slip_date,
   reference: r.reference,
+  stockFromEntryId: r.kind === 'sale' ? (r.stock_from_entry_id ?? null) : null,
   slipDays: r.temp_slip_date && r.original_slip_date ? daysBetween(r.temp_slip_date, r.original_slip_date) : null,
   billId: r.bill_id,
   billNo: r.bill_number === null ? null : billNoText(r.kind, r.bill_number),
@@ -228,7 +230,10 @@ const params = (e: ParsedTradeEntry, c: TradeCalcResult) => ({
   amountExGst: c.amountExGstPaisa,
   gstAmount: c.gstAmountPaisa,
   amountIncGst: c.amountIncGstPaisa,
-  remarks: e.remarks
+  remarks: e.remarks,
+  stockFrom: e.kind === 'sale' ? (e.stockFromEntryId ?? null) : null,
+  /** omitted on update = leave it as it is */
+  keepStockFrom: e.kind === 'sale' && e.stockFromEntryId === undefined ? 1 : 0
 })
 
 export function insertEntry(db: Database.Database, e: ParsedTradeEntry, c: TradeCalcResult, userId: number | null): TradeEntry {
@@ -236,10 +241,10 @@ export function insertEntry(db: Database.Database, e: ParsedTradeEntry, c: Trade
     .prepare(
       `INSERT INTO trade_entries (kind, date, temp_slip_date, original_slip_date, reference, lot_no, po, party_id, quality_id, meters_cm, l_short_cm, rejection_cm,
          net_meters_cm, rate_paisa, gst_applicable, gst_rate_bp, amount_ex_gst_paisa, gst_amount_paisa,
-         amount_inc_gst_paisa, remarks, created_by)
+         amount_inc_gst_paisa, remarks, stock_from_entry_id, created_by)
        VALUES (@kind, @date, @tempSlipDate, @originalSlipDate, @reference, @lotNo, @po, @partyId, @qualityId, @metersCm, @lShortCm, @rejectionCm,
          @netMetersCm, @ratePaisa, @gstApplicable, @gstRateBp, @amountExGst, @gstAmount,
-         @amountIncGst, @remarks, @userId)`
+         @amountIncGst, @remarks, @stockFrom, @userId)`
     )
     .run({ ...params(e, c), userId })
   return getEntry(db, Number(info.lastInsertRowid))!
@@ -252,6 +257,7 @@ export function updateEntry(db: Database.Database, id: number, e: ParsedTradeEnt
        l_short_cm=@lShortCm, rejection_cm=@rejectionCm, net_meters_cm=@netMetersCm, rate_paisa=@ratePaisa,
        gst_applicable=@gstApplicable, gst_rate_bp=@gstRateBp, amount_ex_gst_paisa=@amountExGst,
        gst_amount_paisa=@gstAmount, amount_inc_gst_paisa=@amountIncGst, remarks=@remarks,
+       stock_from_entry_id=CASE WHEN @keepStockFrom = 1 THEN stock_from_entry_id ELSE @stockFrom END,
        updated_at=datetime('now','localtime')
      WHERE id=@id AND kind=@kind`
   ).run({ ...params(e, c), id })

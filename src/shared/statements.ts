@@ -3,11 +3,16 @@
  * backend fetches the totals below from its database and these functions build the statements.
  *
  * Amounts are without GST in the P&L; GST shows on the balance sheet as payable (output on sales
- * more than input on purchases) or recoverable. Stock is valued per lot: purchased net meters −
- * sold meters, at the lot's purchase rate without GST; purchases without a Lot No. count as used.
+ * more than input on purchases) or recoverable. Stock is valued by valueStock: a sale takes from
+ * its "Stock from" purchase, its lot, the supplier its Remarks name, else the oldest stock of its
+ * quality; cost is without GST.
  */
+import { partyNamedIn, remarkNamesParty } from './partyMatch'
 import { ACCOUNT_TYPES, PARTY_TYPE_LABEL } from './types'
 import type {
+  BeyondStockLine,
+  StockMatch,
+  TradeKind,
   BalanceSheetReport,
   DashboardParty,
   DashboardReport,
@@ -24,40 +29,309 @@ import type {
   TrialBalanceReport
 } from './types'
 
-/** One lot's purchases and sales up to a date. */
-export interface LotStockInput {
-  lotNo: number
-  purchasedNetCm: number
-  /** purchases of the lot without GST */
-  purchasedExGstPaisa: number
-  /** sold meters (gross), as on the Lot Report */
-  soldCm: number
+/**
+ * One purchase or sale, for valuing stock. Purchases: net meters and cost without GST (0 while
+ * unrated). Sales: meters (as on the Lot Report); cost 0.
+ */
+export interface StockMove {
+  id: number
+  kind: TradeKind
+  date: string
+  lotNo: number | null
+  qualityId: number | null
+  quality: string | null
+  partyName: string
+  metersCm: number
+  costPaisa: number
+  /** purchases: who it was bought for; sales: the supplier it came from (both free-typed) */
+  remarks?: string | null
+  /** sales: the purchase set as its "Stock from" */
+  stockFromId?: number | null
 }
 
-/** cost × remaining ÷ purchased, rounded to the paisa (BigInt: the product can pass 2^53). */
-function valueOf(costPaisa: number, remainingCm: number, purchasedCm: number): number {
-  if (remainingCm <= 0 || purchasedCm <= 0 || costPaisa <= 0) return 0
-  const num = BigInt(costPaisa) * BigInt(remainingCm)
-  const den = BigInt(purchasedCm)
+/** Stock on hand and what was sold beyond it, as of a date. */
+export interface StockValuation {
+  /** one line per lot, plus one per quality for purchases without a Lot No.; only what is unsold */
+  lines: StockLine[]
+  valuePaisa: number
+  remainingCm: number
+  byQuality: QualityStock[]
+  /** sales (or the part of a sale) with no stock of their quality left: costed at the quality's average rate */
+  beyond: BeyondStockLine[]
+  /** stock sales took by their "Stock from" or Remarks */
+  matches: StockMatch[]
+}
+
+/** a × b ÷ c, rounded to the nearest whole unit (BigInt: the product can pass 2^53) */
+function mulDiv(a: number, b: number, c: number): number {
+  if (a <= 0 || b <= 0 || c <= 0) return 0
+  const num = BigInt(a) * BigInt(b)
+  const den = BigInt(c)
   return Number((num * 2n + den) / (den * 2n))
 }
 
-export function stockOf(lots: LotStockInput[]): { lines: StockLine[]; valuePaisa: number } {
-  const lines = lots
-    .map((l): StockLine => {
-      const remainingCm = Math.max(0, l.purchasedNetCm - l.soldCm)
-      return {
-        lotNo: l.lotNo,
-        purchasedNetCm: l.purchasedNetCm,
-        soldCm: l.soldCm,
-        remainingCm,
-        costPaisa: l.purchasedExGstPaisa,
-        valuePaisa: valueOf(l.purchasedExGstPaisa, remainingCm, l.purchasedNetCm)
+/** Stock bought together: one lot of one quality, or one purchase without a Lot No. */
+interface Pool {
+  lotNo: number | null
+  qualityKey: string
+  quality: string | null
+  /** the party of its (first) purchase */
+  supplier: string
+  /** its purchases' Remarks: who the cloth was bought for */
+  boughtFor: string[]
+  purchases: { id: number; date: string; cm: number }[]
+  inCm: number
+  inCost: number
+  outCm: number
+  remCm: number
+  remCost: number
+}
+
+const NO_QUALITY = 'No quality'
+/** 'YYYY-MM-DD' n days earlier */
+const daysBefore = (iso: string, n: number): string => new Date(Date.parse(iso + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10)
+/**
+ * Quality names that differ only in spaces, dots, other punctuation or capital letters are one quality
+ * ("30.30.76.64.102 PC AL", "30.30.76.64.102.PC AL" and "30.30.76.64.102pc al" are the same cloth).
+ */
+export const sameQualityKey = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const qualityKeyOf = (m: { qualityId: number | null; quality: string | null }): string =>
+  m.quality !== null && sameQualityKey(m.quality) !== ''
+    ? 'q:' + sameQualityKey(m.quality)
+    : m.qualityId === null
+      ? '-'
+      : 'id:' + String(m.qualityId)
+
+/**
+ * Values stock as of a date, going through purchases and sales in date order (purchases first on
+ * a day). Each pool of stock keeps its own average cost. A sale takes, as far as each has stock:
+ *  1. its "Stock from" purchase (whatever its quality);
+ *  2. its lot (its own quality first);
+ *  3. when its Remarks name a supplier: that supplier's purchase of the same meters (within 1 m)
+ *     made up to 30 days before (whatever its quality), then that supplier's oldest stock of the quality;
+ *  4. the oldest stock of its quality (first in, first out), cloth whose purchase Remarks name this
+ *     customer first; purchases without a Lot No. included.
+ *  - A purchase picked as a sale's "Stock from" is held back for that sale: other sales, earlier
+ *    ones included, can't take the meters it needs (only the rest of the purchase).
+ *  - Meters with no stock of their quality left are costed at the average rate of that quality's
+ *    purchases so far (of all purchases if none) and listed in `beyond`.
+ * Pass every move, not only those up to the date: the holds come from all "Stock from" sales, so a
+ * report up to a date agrees with one that runs past it. Apart from the holds, only what happened up
+ * to the date counts.
+ */
+export function valueStock(moves: StockMove[], asOf: string): StockValuation {
+  const list = moves
+    .filter((m) => m.date <= asOf)
+    .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.kind !== b.kind ? (a.kind === 'purchase' ? -1 : 1) : a.id - b.id))
+  const pools: Pool[] = []
+  const lotPools = new Map<number, Pool[]>()
+  const qualityPools = new Map<string, Pool[]>()
+  const bought = new Map<string, { cm: number; cost: number }>()
+  const all = { cm: 0, cost: 0 }
+  const beyond: BeyondStockLine[] = []
+
+  // meters of each purchase held back for the "Stock from" sales not yet gone through
+  const held = new Map<number, number>()
+  for (const m of moves) {
+    if (m.kind === 'sale' && m.stockFromId) held.set(m.stockFromId, (held.get(m.stockFromId) ?? 0) + m.metersCm)
+  }
+  /** what other sales may take from a pool: its stock less what is held back */
+  const free = (p: Pool): number => Math.max(0, p.remCm - p.purchases.reduce((n, x) => n + (held.get(x.id) ?? 0), 0))
+
+  const take = (p: Pool, want: number, limit = p.remCm): { cm: number; cost: number } => {
+    const cm = Math.min(want, limit)
+    if (cm <= 0) return { cm: 0, cost: 0 }
+    const cost = cm === p.remCm ? p.remCost : mulDiv(p.remCost, cm, p.remCm)
+    p.remCm -= cm
+    p.remCost -= cost
+    p.outCm += cm
+    return { cm, cost }
+  }
+
+  const byPurchase = new Map<number, Pool>()
+  const suppliers = new Set<string>()
+  const matches = new Map<string, StockMatch>()
+  const boughtForCustomer = new Map<string, boolean>()
+  const forCustomer = (p: Pool, customer: string): boolean => {
+    const key = `${pools.indexOf(p)}|${customer}`
+    let v = boughtForCustomer.get(key)
+    if (v === undefined) boughtForCustomer.set(key, (v = p.boughtFor.some((r) => remarkNamesParty(r, customer))))
+    return v
+  }
+
+  for (const m of list) {
+    const qk = qualityKeyOf(m)
+    if (m.kind === 'purchase') {
+      if (m.metersCm <= 0) continue
+      let p = m.lotNo !== null ? lotPools.get(m.lotNo)?.find((x) => x.qualityKey === qk) : undefined
+      if (!p) {
+        p = {
+          lotNo: m.lotNo,
+          qualityKey: qk,
+          quality: m.quality,
+          supplier: m.partyName,
+          boughtFor: [],
+          purchases: [],
+          inCm: 0,
+          inCost: 0,
+          outCm: 0,
+          remCm: 0,
+          remCost: 0
+        }
+        pools.push(p)
+        if (m.lotNo !== null) lotPools.set(m.lotNo, [...(lotPools.get(m.lotNo) ?? []), p])
+        qualityPools.set(qk, [...(qualityPools.get(qk) ?? []), p])
       }
-    })
+      const cost = Math.max(0, m.costPaisa)
+      p.inCm += m.metersCm
+      p.inCost += cost
+      p.remCm += m.metersCm
+      p.remCost += cost
+      p.purchases.push({ id: m.id, date: m.date, cm: m.metersCm })
+      if (m.remarks && m.remarks.trim()) p.boughtFor.push(m.remarks)
+      byPurchase.set(m.id, p)
+      suppliers.add(m.partyName)
+      const b = bought.get(qk) ?? { cm: 0, cost: 0 }
+      b.cm += m.metersCm
+      b.cost += cost
+      bought.set(qk, b)
+      all.cm += m.metersCm
+      all.cost += cost
+      continue
+    }
+    let left = m.metersCm
+    const takeFrom = (p: Pool, how?: StockMatch['how'], purchase?: { id: number; date: string }): void => {
+      const cm = take(p, left, free(p)).cm
+      left -= cm
+      if (!how || cm <= 0) return
+      const key = `${m.id}|${how}|${purchase?.id ?? p.supplier}`
+      const x = matches.get(key) ?? {
+        entryId: m.id,
+        date: m.date,
+        partyName: m.partyName,
+        quality: m.quality,
+        metersCm: 0,
+        supplier: p.supplier,
+        purchaseId: purchase?.id ?? null,
+        purchaseDate: purchase?.date ?? null,
+        how
+      }
+      x.metersCm += cm
+      matches.set(key, x)
+    }
+    // 1. its "Stock from" purchase, held back for it until now
+    if (m.stockFromId) {
+      held.set(m.stockFromId, Math.max(0, (held.get(m.stockFromId) ?? 0) - m.metersCm))
+      const from = byPurchase.get(m.stockFromId)
+      if (from) takeFrom(from, 'stockFrom', from.purchases.find((x) => x.id === m.stockFromId))
+    }
+    // 2. its lot
+    if (m.lotNo !== null) {
+      const lot = lotPools.get(m.lotNo) ?? []
+      for (const p of [...lot.filter((x) => x.qualityKey === qk), ...lot.filter((x) => x.qualityKey !== qk)]) {
+        if (left <= 0) break
+        takeFrom(p)
+      }
+    }
+    // 3. the supplier its Remarks name
+    const supplier = left > 0 ? partyNamedIn(m.remarks, suppliers) : null
+    if (supplier !== null) {
+      if (left === m.metersCm) {
+        const since = daysBefore(m.date, 30)
+        let best: { p: Pool; purchase: { id: number; date: string } } | null = null
+        for (const p of pools) {
+          if (p.supplier !== supplier || free(p) <= 0) continue
+          for (const x of p.purchases) {
+            if (Math.abs(x.cm - m.metersCm) > 100 || x.date < since) continue
+            // its own quality first, then the latest purchase
+            const own = p.qualityKey === qk
+            const bestOwn = best?.p.qualityKey === qk
+            const better = !best || (own && !bestOwn) || (own === bestOwn && x.date > best.purchase.date)
+            if (better) best = { p, purchase: x }
+          }
+        }
+        if (best) takeFrom(best.p, 'sameMeters', best.purchase)
+      }
+      for (const p of qualityPools.get(qk) ?? []) {
+        if (left <= 0) break
+        if (p.supplier === supplier) takeFrom(p, 'supplierNamed')
+      }
+    }
+    // 4. the oldest stock of its quality, cloth bought for this customer first
+    if (left > 0) {
+      const same = qualityPools.get(qk) ?? []
+      for (const p of [...same.filter((x) => forCustomer(x, m.partyName)), ...same.filter((x) => !forCustomer(x, m.partyName))]) {
+        if (left <= 0) break
+        takeFrom(p)
+      }
+    }
+    if (left > 0) {
+      const b = bought.get(qk)
+      const basis = b && b.cm > 0 ? b : all
+      beyond.push({
+        entryId: m.id,
+        date: m.date,
+        lotNo: m.lotNo,
+        quality: m.quality,
+        partyName: m.partyName,
+        metersCm: left,
+        ratePaisa: mulDiv(basis.cost, 100, basis.cm),
+        costPaisa: mulDiv(basis.cost, left, basis.cm)
+      })
+    }
+  }
+
+  // lines: one per lot (its qualities together), one per quality for purchases without a Lot No.
+  const lines = new Map<string, StockLine & { names: Set<string> }>()
+  for (const p of pools) {
+    const key = p.lotNo !== null ? `L${p.lotNo}` : `Q${p.qualityKey}`
+    const l = lines.get(key) ?? {
+      lotNo: p.lotNo,
+      quality: null,
+      purchasedNetCm: 0,
+      soldCm: 0,
+      remainingCm: 0,
+      costPaisa: 0,
+      valuePaisa: 0,
+      names: new Set<string>()
+    }
+    l.purchasedNetCm += p.inCm
+    l.soldCm += p.outCm
+    l.remainingCm += p.remCm
+    l.costPaisa += p.inCost
+    l.valuePaisa += p.remCost
+    l.names.add(p.quality ?? NO_QUALITY)
+    lines.set(key, l)
+  }
+  const stockLines = [...lines.values()]
     .filter((l) => l.remainingCm > 0)
-    .sort((a, b) => a.lotNo - b.lotNo)
-  return { lines, valuePaisa: lines.reduce((n, l) => n + l.valuePaisa, 0) }
+    .map(({ names, ...l }): StockLine => ({ ...l, quality: [...names].sort().join(' / ') }))
+    .sort((a, b) =>
+      a.lotNo !== null && b.lotNo !== null
+        ? a.lotNo - b.lotNo
+        : a.lotNo !== null
+          ? -1
+          : b.lotNo !== null
+            ? 1
+            : (a.quality ?? '').localeCompare(b.quality ?? '')
+    )
+
+  const by = new Map<string, QualityStock>()
+  for (const p of pools) {
+    if (p.remCm <= 0) continue
+    const q = by.get(p.qualityKey) ?? { quality: p.quality ?? NO_QUALITY, remainingCm: 0, valuePaisa: 0 }
+    q.remainingCm += p.remCm
+    q.valuePaisa += p.remCost
+    by.set(p.qualityKey, q)
+  }
+  return {
+    lines: stockLines,
+    valuePaisa: stockLines.reduce((n, l) => n + l.valuePaisa, 0),
+    remainingCm: stockLines.reduce((n, l) => n + l.remainingCm, 0),
+    byQuality: [...by.values()].sort((a, b) => b.valuePaisa - a.valuePaisa || a.quality.localeCompare(b.quality)),
+    beyond,
+    matches: [...matches.values()]
+  }
 }
 
 /** What happened in a period (or up to a date), without GST. */
@@ -81,9 +355,14 @@ export function buildProfitLoss(
   t: BookTotals,
   openingStockPaisa: number,
   closingStockPaisa: number,
-  unratedCount = 0
+  unratedCount = 0,
+  /** sales in the period beyond the recorded stock of their quality (valueStock's `beyond`) */
+  beyond: BeyondStockLine[] = [],
+  /** sales in the period that took stock by their "Stock from" or Remarks (valueStock's `matches`) */
+  stockMatches: StockMatch[] = []
 ): ProfitLossReport {
-  const costOfSalesPaisa = openingStockPaisa + t.purchasesExGstPaisa - closingStockPaisa
+  const beyondStockPaisa = beyond.reduce((n, b) => n + b.costPaisa, 0)
+  const costOfSalesPaisa = openingStockPaisa + t.purchasesExGstPaisa - closingStockPaisa + beyondStockPaisa
   const grossProfitPaisa = t.salesExGstPaisa - costOfSalesPaisa
   const expenses = byName(t.expenses.filter((e) => e.amountPaisa !== 0))
   const expensesPaisa = total(expenses)
@@ -94,6 +373,9 @@ export function buildProfitLoss(
     openingStockPaisa,
     purchasesPaisa: t.purchasesExGstPaisa,
     closingStockPaisa,
+    beyondStockPaisa,
+    beyondStockCm: beyond.reduce((n, b) => n + b.metersCm, 0),
+    stockMatches,
     costOfSalesPaisa,
     grossProfitPaisa,
     expenses,
@@ -231,63 +513,6 @@ export function buildGstSummary(
 }
 
 /* ---------- Dashboard ---------- */
-
-/** One lot's purchases and sales of one quality up to a date. */
-export interface QualityLotInput extends LotStockInput {
-  quality: string | null
-}
-
-const NO_QUALITY = 'No quality'
-
-/** Share `total` out by `weights` in whole units, the rounding left on the largest share. */
-function shareOut(total: number, weights: number[]): number[] {
-  const sum = weights.reduce((n, w) => n + w, 0)
-  if (sum <= 0) return weights.map(() => 0)
-  const parts = weights.map((w) => Math.floor((total * w) / sum))
-  const left = total - parts.reduce((n, p) => n + p, 0)
-  const big = weights.indexOf(Math.max(...weights))
-  parts[big]! += left
-  return parts
-}
-
-/**
- * Stock by quality. Each lot is valued as on the Balance Sheet (stockOf); its unsold meters and value
- * are then shared among its qualities by what is left of each (purchased − sold), so the qualities
- * add up to the Balance Sheet's stock. (A lot with stock always has a quality with some left.)
- */
-export function stockByQuality(rows: QualityLotInput[]): { remainingCm: number; valuePaisa: number; byQuality: QualityStock[] } {
-  const lots = new Map<number, QualityLotInput[]>()
-  for (const r of rows) lots.set(r.lotNo, [...(lots.get(r.lotNo) ?? []), r])
-  const stock = stockOf(
-    [...lots.entries()].map(([lotNo, rs]) => ({
-      lotNo,
-      purchasedNetCm: rs.reduce((n, r) => n + r.purchasedNetCm, 0),
-      purchasedExGstPaisa: rs.reduce((n, r) => n + r.purchasedExGstPaisa, 0),
-      soldCm: rs.reduce((n, r) => n + r.soldCm, 0)
-    }))
-  )
-  const by = new Map<string, QualityStock>()
-  for (const line of stock.lines) {
-    const rs = lots.get(line.lotNo)!
-    const weights = rs.map((r) => Math.max(0, r.purchasedNetCm - r.soldCm))
-    const cm = shareOut(line.remainingCm, weights)
-    const value = shareOut(line.valuePaisa, weights)
-    rs.forEach((r, i) => {
-      const name = r.quality ?? NO_QUALITY
-      const q = by.get(name) ?? { quality: name, remainingCm: 0, valuePaisa: 0 }
-      q.remainingCm += cm[i]!
-      q.valuePaisa += value[i]!
-      by.set(name, q)
-    })
-  }
-  return {
-    remainingCm: stock.lines.reduce((n, l) => n + l.remainingCm, 0),
-    valuePaisa: stock.valuePaisa,
-    byQuality: [...by.values()]
-      .filter((q) => q.remainingCm > 0 || q.valuePaisa > 0)
-      .sort((a, b) => b.valuePaisa - a.valuePaisa || a.quality.localeCompare(b.quality))
-  }
-}
 
 const top = (rows: OutstandingRow[], amount: (r: OutstandingRow) => number): DashboardParty[] =>
   rows

@@ -125,6 +125,7 @@ export const tradeEntrySchema = z
     gstApplicable: z.boolean(),
     gstRateBp: z.number().int().nonnegative().max(10000, 'GST % cannot exceed 100'),
     remarks: optText(300),
+    stockFromEntryId: z.number().int().positive().nullable().optional(),
     investors: investorSharesSchema.optional()
   })
   // Older callers send only `date`: it is the original slip date.
@@ -154,6 +155,9 @@ export const tradeEntrySchema = z
     }
     if (v.metersCm - v.lShortCm - v.rejectionCm <= 0) {
       ctx.addIssue({ code: 'custom', message: 'Rejection + L-Short must be less than Meters', path: ['lShortCm'] })
+    }
+    if (v.kind === 'purchase' && v.stockFromEntryId) {
+      ctx.addIssue({ code: 'custom', message: '"Stock from" applies to sales only', path: ['stockFromEntryId'] })
     }
     if (v.kind === 'purchase' && v.po !== null) {
       ctx.addIssue({ code: 'custom', message: 'PO applies to sales only', path: ['po'] })

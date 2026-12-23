@@ -224,6 +224,7 @@ export function createEntry(db: Database.Database, input: TradeEntryInput, userI
   checkQuality(db, e.qualityId)
   const shares = e.kind === 'purchase' ? (e.investors ?? []) : []
   checkInvestors(db, shares)
+  checkStockFrom(db, e)
   return db.transaction(() => {
     const saved = entries.insertEntry(db, e, calculateTrade(e), userId)
     bills.markRevised(db, [saved.billId])
@@ -243,6 +244,7 @@ export function updateEntry(db: Database.Database, id: number, input: TradeEntry
   // investors omitted = leave them as they are (they may have been attached from the Investors screen)
   if (e.investors !== undefined) checkInvestors(db, e.investors, existing.investors)
   checkPickedBill(db, existing, e)
+  checkStockFrom(db, e, id)
   return db.transaction(() => {
     entries.updateEntry(db, id, e, calculateTrade(e))
     if (e.investors !== undefined && e.kind === 'purchase') investments.setEntryInvestors(db, id, e.investors)
@@ -250,6 +252,14 @@ export function updateEntry(db: Database.Database, id: number, input: TradeEntry
     bills.markRevised(db, [existing.billId, saved.billId])
     return saved
   })()
+}
+
+/** A sale's "Stock from" is a purchase dated on or before it. */
+function checkStockFrom(db: Database.Database, e: ParsedTradeEntry, saleId?: number): void {
+  if (e.kind !== 'sale' || !e.stockFromEntryId) return
+  const p = e.stockFromEntryId === saleId ? undefined : entries.getEntry(db, e.stockFromEntryId)
+  if (!p || p.kind !== 'purchase') throw new AppError('"Stock from" must be a purchase.')
+  if (p.date > e.date) throw new AppError('"Stock from" must be a purchase dated on or before the sale.')
 }
 
 /** Deleting a purchase also removes its investors' shares. */
