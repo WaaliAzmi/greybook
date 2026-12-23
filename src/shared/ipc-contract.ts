@@ -1,5 +1,7 @@
 import type { ReportDoc } from './report'
 import type {
+  EditableRecord,
+  RecordRef,
   AuthStatus,
   BackupResult,
   Bill,
@@ -115,6 +117,8 @@ export interface ApiMethods {
 
   /** the investor's received payments with profit owed and paid for each (for "Paid for" / "Received for") */
   'investors.receivedFor': (input: { investorId: number }) => ReceivedForRow[]
+  /** one entry, payment, profit or expense, to edit it from a report */
+  'records.get': (input: RecordRef) => EditableRecord
   'profits.create': (input: InvestorProfitInput) => InvestorProfit
   'profits.update': (input: InvestorProfitInput & { id: number }) => InvestorProfit
   'profits.delete': (input: { id: number }) => void

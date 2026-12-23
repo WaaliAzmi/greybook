@@ -76,6 +76,7 @@ function PartyList(props: { onOpen: (r: PartyRow, account: Account) => void }): 
   return (
     <PickList
       title="Party Ledger"
+      tone="ledger"
       rows={list.data}
       loading={list.loading}
       error={list.error}
@@ -118,7 +119,9 @@ function LedgerView(props: { party: PartyRow; account: Account; onBack: () => vo
 
   return (
     <ReportPage
+      editable
       title="Party Ledger"
+      tone="ledger"
       back={{ label: 'Back to all parties', onClick: props.onBack }}
       deps={[props.party.id, account, from, to, qualityId]}
       build={async () =>

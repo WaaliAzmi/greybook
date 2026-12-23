@@ -5,6 +5,7 @@
  */
 import { formatDate } from './dates'
 import { formatAmount, formatBalance, formatMeters, formatPercent } from './money'
+import type { RecordRef } from './types'
 
 export type ColType =
   | 'text'
@@ -32,6 +33,8 @@ export interface ReportRow {
   style?: 'bold' | 'muted'
   /** a short label shown beside a cell, by column key, e.g. { lot: 'Paid' } */
   tags?: Record<string, string>
+  /** the record behind the row: on screen, double-click opens it for editing */
+  ref?: RecordRef
 }
 
 /** A cell as plain text, with its tag after it ("101 · Paid"), for Excel. */
@@ -58,6 +61,8 @@ export interface ReportDoc {
   /** render the first two sections next to each other */
   sideBySide?: boolean
   notes?: string[]
+  /** print / PDF: show Dr / Cr in Urdu (the person's Settings choice); Excel keeps Dr / Cr */
+  urduSides?: boolean
   /** suggested file name, without extension */
   fileName: string
   /** print the business NTN / STRN under its name (bills) */
@@ -89,7 +94,8 @@ export function isNumericType(t: ColType): boolean {
   return t === 'int' || t === 'meters' || t === 'money' || t === 'percent' || t === 'balance'
 }
 
-export function formatCell(type: ColType, value: CellValue): string {
+/** `urdu`: Dr / Cr in Urdu; left out, the screen's choice. */
+export function formatCell(type: ColType, value: CellValue, urdu?: boolean): string {
   if (value === null || value === undefined || value === '') return ''
   if (typeof value === 'string') return type === 'date' ? formatDate(value) : value
   switch (type) {
@@ -100,7 +106,7 @@ export function formatCell(type: ColType, value: CellValue): string {
     case 'percent':
       return formatPercent(value)
     case 'balance':
-      return formatBalance(value)
+      return formatBalance(value, urdu)
     case 'int':
       return String(value)
     default:

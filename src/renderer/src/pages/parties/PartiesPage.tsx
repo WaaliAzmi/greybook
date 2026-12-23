@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { formatBalance, parseMoney, toEditText } from '@shared/money'
+import { formatBalance, parseMoney, sideText, toEditText } from '@shared/money'
 import {
   ACCOUNT_TYPES,
   PARTY_TYPE_LABEL,
@@ -144,7 +144,7 @@ const TYPE_HINT: Record<PartyType, string> = {
 }
 
 function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: () => void }): ReactNode {
-  const { toast, user } = useApp()
+  const { toast } = useApp()
   const navigate = useNavigate()
   const p = props.party
   const [name, setName] = useState(p?.name ?? '')
@@ -273,7 +273,7 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
         )}
         {formError && <div className="form-error">{formError}</div>}
         <div className="actions">
-          {p && hasType(p, 'investor') && user.role === 'admin' ? (
+          {p && hasType(p, 'investor') ? (
             <button type="button" onClick={() => navigate(`/investors?id=${p.id}`)}>
               Open investments
             </button>
@@ -305,8 +305,8 @@ function OpeningFields(props: {
       </Field>
       <Field label="Opening Side">
         <select value={props.value.side} onChange={(e) => props.onChange({ side: e.target.value as Side })}>
-          <option value="Dr">Dr (party owes us)</option>
-          <option value="Cr">Cr (we owe party)</option>
+          <option value="Dr">{sideText('Dr')} (party owes us)</option>
+          <option value="Cr">{sideText('Cr')} (we owe party)</option>
         </select>
       </Field>
     </>

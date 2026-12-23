@@ -3,7 +3,7 @@ import { businessLine, formatCell, isNumericType, type ReportDoc, type ReportHea
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-function sectionHtml(section: ReportSection): string {
+function sectionHtml(section: ReportSection, urdu: boolean): string {
   const head = section.columns
     .map((c) => `<th class="${isNumericType(c.type) ? 'num' : ''}">${esc(c.header)}</th>`)
     .join('')
@@ -14,7 +14,7 @@ function sectionHtml(section: ReportSection): string {
         const v = cells[c.key] as string | number | null
         const tag = tags?.[c.key]
         return (
-          `<td class="${isNumericType(c.type) ? 'num' : ''}">${esc(formatCell(c.type, v ?? null))}` +
+          `<td class="${isNumericType(c.type) ? 'num' : ''}">${esc(formatCell(c.type, v ?? null, urdu))}` +
           (tag ? ` <span class="tag">${esc(tag)}</span>` : '') +
           '</td>'
         )
@@ -39,15 +39,16 @@ export function renderReportHtml(doc: ReportDoc, header: ReportHeader, paper: 'A
   const widest = Math.max(maxCols, sideCols)
   const fontPt = widest >= 18 ? 6.5 : widest >= 14 ? 7.5 : widest >= 10 ? 8.5 : 9.5
   const size = `${paper} ${doc.landscape ? 'landscape' : 'portrait'}`
+  const urdu = doc.urduSides === true
 
   let sections: string
   if (doc.sideBySide && doc.sections.length >= 2) {
     const [a, b, ...rest] = doc.sections as [ReportSection, ReportSection, ...ReportSection[]]
     sections =
-      `<div class="side"><div>${sectionHtml(a)}</div><div>${sectionHtml(b)}</div></div>` +
-      rest.map(sectionHtml).join('')
+      `<div class="side"><div>${sectionHtml(a, urdu)}</div><div>${sectionHtml(b, urdu)}</div></div>` +
+      rest.map((s) => sectionHtml(s, urdu)).join('')
   } else {
-    sections = doc.sections.map(sectionHtml).join('')
+    sections = doc.sections.map((s) => sectionHtml(s, urdu)).join('')
   }
 
   const biz = businessLine(header, doc).map(esc).join(' &nbsp;|&nbsp; ')

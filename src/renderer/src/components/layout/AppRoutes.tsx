@@ -29,7 +29,7 @@ import { SettingsPage } from '../../pages/settings/SettingsPage'
 export const homePath = (role: string): string => (role === 'admin' ? '/dashboard' : '/purchases')
 
 /**
- * The screens both apps share; the dashboard, investors, reports and statements are for admins only.
+ * The screens both apps share; the dashboard and the statements are for admins only.
  * Each app adds its own admin pages through `children`, and can put its own "Your data" panel on Settings.
  */
 export function AppRoutes({ children, settingsData }: { children?: ReactNode; settingsData?: ReactNode }): ReactNode {
@@ -45,19 +45,19 @@ export function AppRoutes({ children, settingsData }: { children?: ReactNode; se
       <Route path="/payments/received" element={<PaymentsPage direction="received" />} />
       <Route path="/payments/paid" element={<PaymentsPage direction="paid" />} />
       <Route path="/parties" element={<PartiesPage />} />
+      <Route path="/investors" element={<InvestorsPage />} />
       <Route path="/brokers" element={<BrokersPage />} />
       <Route path="/expenses" element={<ExpensesPage />} />
       <Route path="/qualities" element={<QualitiesPage />} />
       {admin && <Route path="/dashboard" element={<DashboardPage />} />}
-      {admin && <Route path="/investors" element={<InvestorsPage />} />}
-      {admin && <Route path="/reports/ledger" element={<PartyLedgerPage />} />}
-      {admin && <Route path="/reports/sales" element={<RegisterPage kind="sale" />} />}
-      {admin && <Route path="/reports/purchases" element={<RegisterPage kind="purchase" />} />}
-      {admin && <Route path="/reports/payments" element={<PaymentsLedgerPage />} />}
-      {admin && <Route path="/reports/outstanding" element={<OutstandingPage />} />}
-      {admin && <Route path="/reports/lot" element={<LotReportPage />} />}
-      {admin && <Route path="/reports/investor" element={<InvestorStatementPage />} />}
-      {admin && <Route path="/reports/expenses" element={<ExpenseReportPage />} />}
+      <Route path="/reports/ledger" element={<PartyLedgerPage />} />
+      <Route path="/reports/sales" element={<RegisterPage kind="sale" />} />
+      <Route path="/reports/purchases" element={<RegisterPage kind="purchase" />} />
+      <Route path="/reports/payments" element={<PaymentsLedgerPage />} />
+      <Route path="/reports/outstanding" element={<OutstandingPage />} />
+      <Route path="/reports/lot" element={<LotReportPage />} />
+      <Route path="/reports/investor" element={<InvestorStatementPage />} />
+      <Route path="/reports/expenses" element={<ExpenseReportPage />} />
       {admin && <Route path="/statements/profit-loss" element={<ProfitLossPage />} />}
       {admin && <Route path="/statements/balance-sheet" element={<BalanceSheetPage />} />}
       {admin && <Route path="/statements/trial-balance" element={<TrialBalancePage />} />}

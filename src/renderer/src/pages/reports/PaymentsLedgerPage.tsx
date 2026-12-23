@@ -52,6 +52,7 @@ function Ledger(props: { party: { id: number; name: string } | null; onBack: () 
 
   return (
     <ReportPage
+      editable
       title={party ? `Payments Ledger · ${party.name}` : 'Payments Ledger · All parties'}
       back={{ label: 'Back to all parties', onClick: props.onBack }}
       deps={[party?.id, from, to, direction, mode, search]}

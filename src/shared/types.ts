@@ -242,6 +242,19 @@ export interface InvestorProfitInput {
   remarks: string | null
 }
 
+/** One saved record, pointed to from a report row so it can be opened for editing. */
+export type RecordKind = 'entry' | 'payment' | 'profit' | 'expense'
+export interface RecordRef {
+  kind: RecordKind
+  id: number
+}
+/** The record a RecordRef points to. */
+export type EditableRecord =
+  | { kind: 'entry'; entry: TradeEntry }
+  | { kind: 'payment'; payment: Payment }
+  | { kind: 'profit'; profit: InvestorProfit }
+  | { kind: 'expense'; expense: Expense }
+
 export interface InvestorProfit extends InvestorProfitInput {
   id: number
   investorName: string

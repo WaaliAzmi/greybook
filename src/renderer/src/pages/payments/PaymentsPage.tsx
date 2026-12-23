@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { today } from '@shared/dates'
 import { shareOf } from '@shared/calc'
-import { formatRs, parseMoney, parsePercent, toEditText } from '@shared/money'
+import { formatRs, parseMoney, parsePercent, sideText, toEditText } from '@shared/money'
 import {
   PAYMENT_MODES,
   PAYMENT_MODE_LABEL,
@@ -144,8 +144,8 @@ function PaymentParties(props: {
           ? (rows) => (
               <BalanceCards
                 balances={rows.map(view.balance!)}
-                drLabel={received ? 'Customers owe us (Dr)' : 'Suppliers owe us (Dr)'}
-                crLabel={received ? 'We owe customers (Cr)' : 'We owe suppliers (Cr)'}
+                drLabel={`${received ? 'Customers owe us' : 'Suppliers owe us'} (${sideText('Dr')})`}
+                crLabel={`${received ? 'We owe customers' : 'We owe suppliers'} (${sideText('Cr')})`}
               />
             )
           : undefined
@@ -268,7 +268,7 @@ function PartyPayments(props: {
   )
 }
 
-function PaymentForm(props: {
+export function PaymentForm(props: {
   direction: PaymentDirection
   broker: boolean
   payment: Payment | null

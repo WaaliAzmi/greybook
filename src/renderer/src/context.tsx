@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { setUrduSides } from '@shared/money'
 import type { SessionUser, Settings } from '@shared/types'
 import { call } from './api'
 
@@ -26,11 +27,24 @@ interface AppCtx {
   reloadSettings: () => Promise<void>
   toast: (text: string, kind?: 'ok' | 'error', action?: ToastAction) => void
   confirm: (opts: ConfirmOptions) => Promise<boolean>
+  /** this person's choice: Dr / Cr shown as قابل وصول / قابلِ ادائیگی (screens and prints) */
+  urduSides: boolean
+  setUrduSides: (on: boolean) => void
   lock: () => void
   logout: () => void
 }
 
 const Ctx = createContext<AppCtx | null>(null)
+
+/** Remembered per login on this computer / browser. */
+const urduKey = (u: SessionUser): string => `greybook.urduSides.${u.id}.${u.username}`
+function readUrdu(u: SessionUser): boolean {
+  try {
+    return localStorage.getItem(urduKey(u)) === '1'
+  } catch {
+    return false
+  }
+}
 
 export function useApp(): AppCtx {
   const c = useContext(Ctx)
@@ -49,6 +63,22 @@ export function AppProvider(props: {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [pending, setPending] = useState<(ConfirmOptions & { resolve: (v: boolean) => void }) | null>(null)
   const nextId = useRef(1)
+  const [, setUrduVersion] = useState(0)
+  const urdu = readUrdu(props.user)
+  // before the pages render, so every balance they format uses this person's choice
+  setUrduSides(urdu)
+  const chooseUrdu = useCallback(
+    (on: boolean) => {
+      try {
+        if (on) localStorage.setItem(urduKey(props.user), '1')
+        else localStorage.removeItem(urduKey(props.user))
+      } catch {
+        /* not remembered */
+      }
+      setUrduVersion((v) => v + 1)
+    },
+    [props.user]
+  )
 
   const toast = useCallback((text: string, kind: 'ok' | 'error' = 'ok', action?: ToastAction) => {
     const id = nextId.current++
@@ -67,13 +97,16 @@ export function AppProvider(props: {
     reloadSettings: props.reloadSettings,
     toast,
     confirm,
+    urduSides: urdu,
+    setUrduSides: chooseUrdu,
     lock: props.onLock,
     logout: props.onLogout
   }
 
   return (
     <Ctx.Provider value={value}>
-      {props.children}
+      {/* switching Urdu Dr / Cr redraws every page with the new words */}
+      <Fragment key={urdu ? 'ur' : 'en'}>{props.children}</Fragment>
       {pending && (
         <ConfirmBox
           opts={pending}

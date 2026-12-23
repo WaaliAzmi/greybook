@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { formatCell, isNumericType, type ReportDoc, type ReportSection } from '@shared/report'
 import { PaidTag } from './DataTable'
-import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@shared/types'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, type RecordRef } from '@shared/types'
 import { Pager } from './ListControls'
 
 /** Batch size for reports on screen, remembered on this computer. Print / Excel / PDF use every row. */
@@ -17,7 +17,10 @@ import { errorText } from '../api'
 import { useApp } from '../context'
 import { getPlatform } from '../platform'
 
-function Section({ s }: { s: ReportSection }): ReactNode {
+/** `onEdit`: rows that point to a record open it on double-click. */
+type OnEdit = ((ref: RecordRef) => void) | undefined
+
+function Section({ s, onEdit }: { s: ReportSection; onEdit?: OnEdit }): ReactNode {
   const [pageSize, setPageSize] = useState(reportPageSize)
   const [page, setPage] = useState(1)
   // a new report (other filters) starts on page 1
@@ -48,7 +51,12 @@ function Section({ s }: { s: ReportSection }): ReactNode {
               </tr>
             )}
             {shown.map((r, i) => (
-              <tr key={i} className={r.style ?? ''}>
+              <tr
+                key={i}
+                className={[r.style ?? '', onEdit && r.ref ? 'editable' : ''].join(' ').trim()}
+                onDoubleClick={onEdit && r.ref ? () => onEdit(r.ref!) : undefined}
+                title={onEdit && r.ref ? 'Double-click to edit' : undefined}
+              >
                 {s.columns.map((c) => (
                   <td key={c.key} className={isNumericType(c.type) ? 'num' : ''}>
                     {formatCell(c.type, r.cells[c.key] ?? null)}
@@ -94,10 +102,12 @@ function Section({ s }: { s: ReportSection }): ReactNode {
 }
 
 /** Renders a ReportDoc on screen exactly as it will print / export. */
-export function ReportView({ doc }: { doc: ReportDoc }): ReactNode {
+export function ReportView({ doc, onEdit }: { doc: ReportDoc; onEdit?: OnEdit }): ReactNode {
   const [a, b, ...rest] = doc.sections
+  // one table: it fills the page and scrolls inside, so its heading row stays in view
+  const single = doc.sections.length === 1 && !doc.sideBySide
   return (
-    <div className="report-view">
+    <div className={`report-view${single ? ' single' : ''}`}>
       <div className="report-title">
         <h2>{doc.title}</h2>
         {(doc.subtitle ?? []).map((s, i) => (
@@ -109,15 +119,15 @@ export function ReportView({ doc }: { doc: ReportDoc }): ReactNode {
       {doc.sideBySide && a && b ? (
         <>
           <div className="side-by-side">
-            <Section s={a} />
-            <Section s={b} />
+            <Section s={a} onEdit={onEdit} />
+            <Section s={b} onEdit={onEdit} />
           </div>
           {rest.map((s, i) => (
-            <Section key={i} s={s} />
+            <Section key={i} s={s} onEdit={onEdit} />
           ))}
         </>
       ) : (
-        doc.sections.map((s, i) => <Section key={i} s={s} />)
+        doc.sections.map((s, i) => <Section key={i} s={s} onEdit={onEdit} />)
       )}
       {(doc.notes ?? []).map((n, i) => (
         <p key={i} className={n.startsWith('Warning:') ? 'report-warning' : 'muted small'}>
@@ -130,7 +140,7 @@ export function ReportView({ doc }: { doc: ReportDoc }): ReactNode {
 
 /** Print / Excel / PDF buttons for a report. */
 export function ReportToolbar({ doc }: { doc: ReportDoc | null }): ReactNode {
-  const { toast } = useApp()
+  const { toast, urduSides } = useApp()
   const [busy, setBusy] = useState(false)
 
   const run = async (kind: 'print' | 'xlsx' | 'pdf'): Promise<void> => {
@@ -138,7 +148,8 @@ export function ReportToolbar({ doc }: { doc: ReportDoc | null }): ReactNode {
     setBusy(true)
     try {
       const platform = getPlatform()
-      const result = await platform.exportReport(kind, doc)
+      // print / PDF follow the person's Urdu Dr / Cr choice; Excel keeps Dr / Cr
+      const result = await platform.exportReport(kind, kind === 'xlsx' ? doc : { ...doc, urduSides })
       if (result) {
         const path = result.openPath
         toast(

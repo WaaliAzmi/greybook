@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { shareOf } from '@shared/calc'
 import { formatDate, isIsoDate, today } from '@shared/dates'
-import { formatAmount, formatPercent, formatRs, parseMoney, parsePercent, toEditText } from '@shared/money'
+import { formatAmount, formatPercent, formatRs, parseMoney, parsePercent, sideText, toEditText } from '@shared/money'
 import {
   MAX_PERCENT_BP,
   PAYMENT_MODES,
@@ -46,6 +46,8 @@ export function ReceivedForTable(props: {
   active: boolean
   onProfit: (r: ReceivedForRow) => void
   onPay: (r: ReceivedForRow) => void
+  /** open the payment received, to change it */
+  onEdit: (r: ReceivedForRow) => void
 }): ReactNode {
   const sum = (f: (r: ReceivedForRow) => number): number => props.rows.reduce((n, r) => n + f(r), 0)
   return (
@@ -77,7 +79,7 @@ export function ReceivedForTable(props: {
               </tr>
             )}
             {props.rows.map((r) => (
-              <tr key={r.paymentId}>
+              <tr key={r.paymentId} className="editable" onDoubleClick={() => props.onEdit(r)} title="Double-click to edit the payment received">
                 <td>{formatDate(r.date)}</td>
                 <td>{r.remarks ?? <span className="muted">(no note)</span>}</td>
                 <td className="num">{formatAmount(r.receivedPaisa)}</td>
@@ -85,6 +87,9 @@ export function ReceivedForTable(props: {
                 <td className="num">{r.paidPaisa ? formatAmount(r.paidPaisa) : ''}</td>
                 <td className="num strong">{formatAmount(r.leftPaisa)}</td>
                 <td className="actions-col">
+                  <button className="small" onClick={() => props.onEdit(r)}>
+                    Edit
+                  </button>{' '}
                   <button className="small" onClick={() => props.onProfit(r)} disabled={!props.active}>
                     Profit owed
                   </button>{' '}
@@ -554,7 +559,7 @@ export function ProfitForm(props: {
           </Field>
         </div>
         <p className="muted small">
-          Profit owed adds to what you owe the investor (Cr) and counts as an expense ("Investors' profit") on the Profit
+          Profit owed adds to what you owe the investor ({sideText('Cr')}) and counts as an expense ("Investors' profit") on the Profit
           &amp; Loss. Record what you pay them with "Pay".
           {against && against.profitOwedPaisa > 0 && !x
             ? ` Already owed on this one: ${formatRs(against.profitOwedPaisa)} (${formatPercent(Math.round((against.profitOwedPaisa * 10000) / against.receivedPaisa))}%).`

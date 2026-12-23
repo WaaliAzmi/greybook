@@ -101,10 +101,11 @@ const handlers: Registry = {
   'payments.delete': { access: 'user', run: (i) => records.deletePayment(getDb(), i.id) },
   'payments.lotTotal': { access: 'user', run: (i) => records.paymentLotTotal(getDb(), i) },
 
-  'investors.receivedFor': { access: 'admin', run: (i) => reports.receivedFor(getDb(), i.investorId) },
-  'profits.create': { access: 'admin', run: (i, ctx) => records.createProfit(getDb(), i, uid(ctx)) },
-  'profits.update': { access: 'admin', run: ({ id, ...x }) => records.updateProfit(getDb(), id, x) },
-  'profits.delete': { access: 'admin', run: (i) => records.deleteProfit(getDb(), i.id) },
+  'investors.receivedFor': { access: 'user', run: (i) => reports.receivedFor(getDb(), i.investorId) },
+  'records.get': { access: 'user', run: (i) => records.getRecord(getDb(), i) },
+  'profits.create': { access: 'user', run: (i, ctx) => records.createProfit(getDb(), i, uid(ctx)) },
+  'profits.update': { access: 'user', run: ({ id, ...x }) => records.updateProfit(getDb(), id, x) },
+  'profits.delete': { access: 'user', run: (i) => records.deleteProfit(getDb(), i.id) },
 
   'expenseCategories.list': { access: 'user', run: (i) => listCategories(getDb(), i?.includeInactive ?? false) },
   'expenseCategories.create': { access: 'user', run: (i) => records.createExpenseCategory(getDb(), i) },
@@ -116,20 +117,20 @@ const handlers: Registry = {
   'expenses.delete': { access: 'user', run: (i) => records.deleteExpense(getDb(), i.id) },
 
   'reports.partyLedger': {
-    access: 'admin',
+    access: 'user',
     run: (i) => reports.partyLedger(getDb(), i.partyId, i.from, i.to, i.qualityId, i.account ?? null)
   },
-  'reports.paymentsLedger': { access: 'admin', run: (i) => reports.paymentsLedger(getDb(), i) },
+  'reports.paymentsLedger': { access: 'user', run: (i) => reports.paymentsLedger(getDb(), i) },
   'reports.outstanding': { access: 'user', run: (i) => reports.outstanding(getDb(), i.asOf, i.qualityId) },
   'reports.partyActivity': { access: 'user', run: () => reports.partyActivity(getDb()) },
-  'reports.lot': { access: 'admin', run: (i) => reports.lotReport(getDb(), i.lotNo, i.qualityId) },
-  'reports.investor': { access: 'admin', run: (i) => reports.investorReport(getDb(), i.investorId, i.from, i.to) },
+  'reports.lot': { access: 'user', run: (i) => reports.lotReport(getDb(), i.lotNo, i.qualityId) },
+  'reports.investor': { access: 'user', run: (i) => reports.investorReport(getDb(), i.investorId, i.from, i.to) },
   'reports.profitLoss': { access: 'admin', run: (i) => statements.profitLoss(getDb(), i.from, i.to) },
   'reports.balanceSheet': { access: 'admin', run: (i) => statements.balanceSheet(getDb(), i.asOf) },
   'reports.trialBalance': { access: 'admin', run: (i) => statements.trialBalance(getDb(), i.asOf) },
   'reports.cashBook': { access: 'admin', run: (i) => statements.cashBook(getDb(), i.from, i.to, i.book) },
   'reports.gstSummary': { access: 'admin', run: (i) => statements.gstSummary(getDb(), i.from, i.to) },
-  'reports.expenses': { access: 'admin', run: (i) => statements.expenseReport(getDb(), i.from, i.to, i.categoryId) },
+  'reports.expenses': { access: 'user', run: (i) => statements.expenseReport(getDb(), i.from, i.to, i.categoryId) },
   'reports.dashboard': { access: 'admin', run: (i) => statements.dashboard(getDb(), i.asOf) },
 
   'export.xlsx': { access: 'user', run: (i, ctx) => exportXlsx(ctx.win, i.doc) },

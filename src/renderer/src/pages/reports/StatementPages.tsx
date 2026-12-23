@@ -130,6 +130,7 @@ export function ExpenseReportPage(): ReactNode {
   const categories = useLoader(() => call('expenseCategories.list', { includeInactive: true }), [])
   return (
     <ReportPage
+      editable
       title="Expense Report"
       deps={[from, to, categoryId]}
       build={async () =>

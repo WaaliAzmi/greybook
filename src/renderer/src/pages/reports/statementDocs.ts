@@ -282,7 +282,8 @@ export function expenseReportDoc(r: ExpenseReport): ReportDoc {
       col('remarks', 'Remarks'),
       col('amount', 'Amount', 'money')
     ],
-    rows: r.expenses.map((e) => ({
+    rows: r.expenses.map((e): ReportRow => ({
+      ref: { kind: 'expense', id: e.id },
       cells: { date: e.date, cat: e.categoryName, mode: PAYMENT_MODE_LABEL[e.mode], ref: e.reference, remarks: e.remarks, amount: e.amountPaisa }
     })),
     totals: { cells: { cat: `Total (${r.expenses.length})`, amount: r.totalPaisa } },

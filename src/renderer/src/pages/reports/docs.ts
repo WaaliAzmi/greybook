@@ -1,6 +1,6 @@
 /** Turn report data into ReportDocs. The same doc is shown on screen, printed and exported. */
 import { formatDate, formatLongDate, slipDaysOf, today } from '@shared/dates'
-import { formatRs } from '@shared/money'
+import { formatRs, sideText } from '@shared/money'
 import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared/report'
 import {
   PARTY_TYPE_LABEL,
@@ -97,6 +97,7 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
     ...(filtered ? [] : [opening]),
     ...r.rows.map(
       (x): ReportRow => ({
+        ref: { kind: x.source === 'trade' ? 'entry' : x.source, id: x.id },
         tags:
           x.lotPaid && x.lotNo !== null
             ? { lot: paidTag(x.type === 'Purchase' ? 'purchase' : x.type === 'Sale' ? 'sale' : x.debitPaisa > 0 ? 'paid' : 'received') }
@@ -199,6 +200,7 @@ export function registerDoc(
   ]
   const rows = entries.map(
     (e): ReportRow => ({
+      ref: { kind: 'entry', id: e.id },
       tags: {
         ...(e.paidInFull ? { lot: paidTag(kind) } : {}),
         ...(e.originalSlipDate === null ? { days: 'Waiting' } : {}),
@@ -283,7 +285,8 @@ export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[],
       col('rcv', 'Received', 'money'),
       col('paid', 'Paid', 'money')
     ],
-    rows: r.payments.map((p) => ({
+    rows: r.payments.map((p): ReportRow => ({
+      ref: { kind: 'payment', id: p.id },
       tags: p.lotPaidInFull && p.againstLotNo !== null ? { lot: paidTag(p.direction) } : undefined,
       cells: {
         date: p.date,
@@ -397,8 +400,8 @@ function perTypeOutstandingDoc(r: OutstandingReport, hideZero: boolean): ReportD
       ])
     ],
     notes: [
-      `Owed to us (Dr): ${formatRs(dr)} · We owe (Cr): ${formatRs(cr)} · Net: ${formatRs(Math.abs(dr - cr))} ${dr - cr > 0 ? 'Dr' : dr - cr < 0 ? 'Cr' : ''}`,
-      'Balances include opening balances (Dr = the party owes us, Cr = we owe the party). A party with more than one type is listed under each, with that account\'s balance.'
+      `Owed to us (${sideText('Dr')}): ${formatRs(dr)} · We owe (${sideText('Cr')}): ${formatRs(cr)} · Net: ${formatRs(Math.abs(dr - cr))} ${dr - cr > 0 ? sideText('Dr') : dr - cr < 0 ? sideText('Cr') : ''}`,
+      `Balances include opening balances (${sideText('Dr')} = the party owes us, ${sideText('Cr')} = we owe the party). A party with more than one type is listed under each, with that account's balance.`
     ],
     fileName: fileName('Outstanding', 'by type', fileAsOf(r.asOf))
   }
@@ -529,7 +532,8 @@ export function lotDoc(r: LotReport): ReportDoc {
       col('ex', 'Amount w/o GST', 'money'),
       col('inc', 'Amount with GST', 'money')
     ],
-    rows: entries.map((e) => ({
+    rows: entries.map((e): ReportRow => ({
+      ref: { kind: 'entry', id: e.id },
       tags: e.paidInFull ? { party: paidTag(kind) } : undefined,
       cells: {
         date: e.date,
@@ -596,7 +600,8 @@ export function lotDoc(r: LotReport): ReportDoc {
       col('pct', '%', 'percent'),
       col('amount', 'Amount', 'money')
     ],
-    rows: r.payments.map((p) => ({
+    rows: r.payments.map((p): ReportRow => ({
+      ref: { kind: 'payment', id: p.id },
       tags: p.lotPaidInFull ? { party: paidTag(p.direction) } : undefined,
       cells: {
         date: p.date,
@@ -651,7 +656,8 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       col('share', 'Share %', 'percent'),
       col('amount', 'Investor Amount', 'money')
     ],
-    rows: r.purchases.map((x) => ({
+    rows: r.purchases.map((x): ReportRow => ({
+      ref: { kind: 'entry', id: x.entryId },
       tags: x.paidInFull ? { lot: paidTag('purchase') } : undefined,
       cells: {
         date: x.date,
@@ -699,12 +705,14 @@ export function investorDoc(r: InvestorReport): ReportDoc {
         if (l.kind === 'profit') {
           balance -= l.x.amountPaisa
           return {
+            ref: { kind: 'profit', id: l.x.id },
             cells: { date: l.date, type: 'Profit owed', remarks: againstText(l.x.againstPayment, l.x.remarks), profit: l.x.amountPaisa, bal: balance }
           }
         }
         const p = l.p
         balance += p.direction === 'paid' ? p.amountPaisa : -p.amountPaisa
         return {
+          ref: { kind: 'payment', id: p.id },
           cells: {
             date: p.date,
             type: p.direction === 'received' ? 'Received' : 'Paid',
@@ -732,7 +740,8 @@ export function investorDoc(r: InvestorReport): ReportDoc {
       col('paid', 'Paid', 'money'),
       col('left', 'Left to Pay', 'money')
     ],
-    rows: r.receivedFor.map((x) => ({
+    rows: r.receivedFor.map((x): ReportRow => ({
+      ref: { kind: 'payment', id: x.paymentId },
       cells: { date: x.date, for: x.remarks, rcv: x.receivedPaisa, profit: x.profitOwedPaisa || null, paid: x.paidPaisa || null, left: x.leftPaisa }
     })),
     totals: {
@@ -755,7 +764,7 @@ export function investorDoc(r: InvestorReport): ReportDoc {
     landscape: true,
     sections: [purchases, account, receivedFor],
     notes: [
-      `Invested in purchases: ${formatRs(r.investedPaisa)} · Balance: ${formatRs(Math.abs(r.closingPaisa))} ${r.closingPaisa < 0 ? 'Cr (we owe the investor)' : r.closingPaisa > 0 ? 'Dr (the investor owes us)' : ''}`,
+      `Invested in purchases: ${formatRs(r.investedPaisa)} · Balance: ${formatRs(Math.abs(r.closingPaisa))} ${r.closingPaisa < 0 ? `${sideText('Cr')} (we owe the investor)` : r.closingPaisa > 0 ? `${sideText('Dr')} (the investor owes us)` : ''}`,
       "Purchases show what the investor's money funded; they do not change the balance. The balance is the opening balance, plus money received from the investor and profit owed to them, less what has been paid to them.",
       'Left to pay on each "Received for" = received + profit owed on it − paid for it. Payments and profit owed not linked to one count in the balance only.'
     ],

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { slipDaysOf, today } from '@shared/dates'
-import { formatPercent } from '@shared/money'
+import { formatPercent, sideText } from '@shared/money'
 import { hasType, type Quality, type TradeEntry, type TradeKind } from '@shared/types'
 import { QualityCombobox } from '../../components/QualityCombobox'
 import { call, errorText } from '../../api'
@@ -164,8 +164,8 @@ function TradeParties(props: {
       summary={(rows) => (
         <BalanceCards
           balances={rows.map(view.balance!)}
-          drLabel={isSale ? 'Customers owe us (Dr)' : 'Suppliers owe us (Dr)'}
-          crLabel={isSale ? 'We owe customers (Cr)' : 'We owe suppliers (Cr)'}
+          drLabel={`${isSale ? 'Customers owe us' : 'Suppliers owe us'} (${sideText('Dr')})`}
+          crLabel={`${isSale ? 'We owe customers' : 'We owe suppliers'} (${sideText('Cr')})`}
         />
       )}
       extra={

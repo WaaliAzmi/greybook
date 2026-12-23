@@ -28,7 +28,7 @@ export function PickList<T extends { id: number }>(props: {
   /** buttons on the right of the heading (New Purchase, Whole register…) */
   actions?: ReactNode
   /** red heading for purchases, green for sales */
-  tone?: 'purchase' | 'sale'
+  tone?: 'purchase' | 'sale' | 'ledger'
 }): ReactNode {
   const [search, setSearch] = useState('')
   const { keep, text } = props

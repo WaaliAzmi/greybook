@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatDate, monthStart, today } from '@shared/dates'
-import { formatAmount, formatBalance, formatPercent, parsePercent, toEditText } from '@shared/money'
+import { formatAmount, formatBalance, formatPercent, parsePercent, sideText, toEditText } from '@shared/money'
 import { FULL_SHARE_BP, type InvestmentRow, type ReceivedForRow, type TradeEntry } from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
@@ -14,6 +14,7 @@ import { PickList } from '../reports/PickList'
 import { investorParties, partySearchText, usePartyRows } from '../reports/partyRows'
 import { BalanceCards, BalanceViewSelect, PartyBalances, useBalanceView } from '../reports/BalanceView'
 import { InvestorPaymentForm, InvestorPaymentsList, ProfitForm, ReceivedForTable } from './InvestorPayments'
+import { EditRecord } from '../reports/EditRecord'
 
 type Row = InvestmentRow & { id: number }
 
@@ -62,7 +63,7 @@ function InvestorList(props: { onOpen: (id: number) => void }): ReactNode {
       emptyText='No investors yet. Add one under Parties with the type "Investor".'
       totals={view.totals}
       summary={(rows) => (
-        <BalanceCards balances={rows.map(view.balance!)} drLabel="Investors owe us (Dr)" crLabel="We owe investors (Cr)" />
+        <BalanceCards balances={rows.map(view.balance!)} drLabel={`Investors owe us (${sideText('Dr')})`} crLabel={`We owe investors (${sideText('Cr')})`} />
       )}
       extra={<BalanceViewSelect value={balanceView} onChange={setBalanceView} typeLabel="As investor" />}
     />
@@ -75,6 +76,8 @@ type Dialog =
   | { kind: 'profit'; forRow?: ReceivedForRow }
   | { kind: 'attach' }
   | { kind: 'share'; row: Row }
+  /** a purchase or a payment received, in its own form */
+  | { kind: 'edit'; target: { kind: 'entry' | 'payment'; id: number } }
 
 function InvestorView(props: { investorId: number; onBack: () => void }): ReactNode {
   const { toast, confirm } = useApp()
@@ -153,7 +156,7 @@ function InvestorView(props: { investorId: number; onBack: () => void }): ReactN
           <Calc label="Received" value={`Rs ${formatAmount(r.receivedPaisa)}`} />
           <Calc label="Profit owed" value={`Rs ${formatAmount(r.profitOwedPaisa)}`} />
           <Calc label="Paid" value={`Rs ${formatAmount(r.paidPaisa)}`} />
-          <Calc label={from || to ? 'Balance at the end (Cr = we owe them)' : 'Balance (Cr = we owe them)'} value={formatBalance(r.closingPaisa)} strong />
+          <Calc label={`${from || to ? 'Balance at the end' : 'Balance'} (${sideText('Cr')} = we owe them)`} value={formatBalance(r.closingPaisa)} strong />
         </div>
       )}
       {r && (
@@ -162,6 +165,7 @@ function InvestorView(props: { investorId: number; onBack: () => void }): ReactN
           active={active}
           onProfit={(row) => setDialog({ kind: 'profit', forRow: row })}
           onPay={(row) => setDialog({ kind: 'paid', forRow: row })}
+          onEdit={(row) => setDialog({ kind: 'edit', target: { kind: 'payment', id: row.paymentId } })}
         />
       )}
       <section>
@@ -171,6 +175,8 @@ function InvestorView(props: { investorId: number; onBack: () => void }): ReactN
           rows={rows}
           totals={{ 2: `${rows.length} purchase${rows.length === 1 ? '' : 's'}`, 4: sum((x) => x.netMetersCm), 5: sum((x) => x.purchasePaisa), 7: sum((x) => x.amountPaisa) }}
           onOpen={(row) => setDialog({ kind: 'share', row })}
+          openLabel="Edit share"
+          extraAction={{ label: 'Edit purchase', run: (row) => setDialog({ kind: 'edit', target: { kind: 'entry', id: row.entryId } }) }}
           onDelete={(row) => void detach(row)}
           emptyText={report.loading ? 'Loading…' : 'No purchases attached in this period. Use "Attach purchases", or add the investor on a purchase.'}
         />
@@ -209,6 +215,7 @@ function InvestorView(props: { investorId: number; onBack: () => void }): ReactN
           onSaved={changed}
         />
       )}
+      {dialog?.kind === 'edit' && <EditRecord target={dialog.target} onClose={() => setDialog(null)} onSaved={changed} />}
     </div>
   )
 }

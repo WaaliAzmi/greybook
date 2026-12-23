@@ -98,6 +98,7 @@ function LotView(props: { lotNo: number; onBack: () => void }): ReactNode {
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
   return (
     <ReportPage
+      editable
       title="Lot Report"
       back={{ label: 'Back to all lots', onClick: props.onBack }}
       deps={[props.lotNo, qualityId]}

@@ -49,6 +49,8 @@ export function DataTable<T extends { id: number }>(props: {
   skeletonRows?: number
   /** text of the open button (default "Edit") */
   openLabel?: string
+  /** one more button before the open button (e.g. "Edit purchase") */
+  extraAction?: { label: string; run: (row: T) => void }
   /** a single click opens the row (lists you pick from), not only a double click */
   openOnClick?: boolean
 }): ReactNode {
@@ -121,6 +123,11 @@ export function DataTable<T extends { id: number }>(props: {
               })}
               {(props.onOpen || props.onDelete) && (
                 <td className="actions-col">
+                  {props.extraAction && (
+                    <button className="small" tabIndex={-1} onClick={(e) => (e.stopPropagation(), props.extraAction!.run(r))}>
+                      {props.extraAction.label}
+                    </button>
+                  )}
                   {props.onOpen && (
                     <button className="small" tabIndex={-1} onClick={(e) => (e.stopPropagation(), props.onOpen?.(r))}>
                       {props.openLabel ?? 'Edit'}

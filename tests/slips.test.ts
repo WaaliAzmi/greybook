@@ -249,3 +249,19 @@ describe('amount in words (lakh / crore)', () => {
     expect(numberInWords(999_999_999)).toBe('Ninety Nine Crore Ninety Nine Lakh Ninety Nine Thousand Nine Hundred Ninety Nine')
   })
 })
+
+describe('opening a record from a report', () => {
+  it('finds an entry or an expense by kind and id; anything else is "not found"', () => {
+    const e = wave('purchase', mill)
+    const got = records.getRecord(db, { kind: 'entry', id: e.id })
+    expect(got.kind).toBe('entry')
+    expect(got.kind === 'entry' && got.entry.partyId).toBe(mill)
+    const rent = records.createExpenseCategory(db, { name: 'Rent' })
+    const x = records.createExpense(db, { date: '2026-04-03', categoryId: rent.id, amountPaisa: 500, mode: 'cash', reference: null, remarks: null }, null)
+    const ex = records.getRecord(db, { kind: 'expense', id: x.id })
+    expect(ex.kind === 'expense' && ex.expense.categoryName).toBe('Rent')
+    expect(() => records.getRecord(db, { kind: 'payment', id: e.id })).toThrow(/not found/)
+    expect(() => records.getRecord(db, { kind: 'entry', id: 0 })).toThrow(/not found/)
+    expect(() => records.getRecord(db, { kind: 'nonsense' as 'entry', id: e.id })).toThrow(/not found/)
+  })
+})

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { formatBalance, formatRs } from '@shared/money'
+import { formatBalance, formatRs, sideText } from '@shared/money'
 import { ACCOUNT_TYPES, PARTY_TYPE_LABEL, type AccountType } from '@shared/types'
 import { call } from '../../api'
 import { useLoader } from '../../context'
@@ -49,8 +49,8 @@ export function BalanceCards(props: { balances: number[]; drLabel?: string; crLa
   const cr = props.balances.reduce((n, b) => n + (b < 0 ? -b : 0), 0)
   return (
     <div className="summary-strip">
-      <Calc label={props.drLabel ?? 'Total Dr (owed to us)'} value={formatBalance(dr)} />
-      <Calc label={props.crLabel ?? 'Total Cr (we owe)'} value={formatBalance(-cr)} />
+      <Calc label={props.drLabel ?? `Total ${sideText('Dr')} (owed to us)`} value={formatBalance(dr)} />
+      <Calc label={props.crLabel ?? `Total ${sideText('Cr')} (we owe)`} value={formatBalance(-cr)} />
       <Calc label="Net balance" value={formatBalance(dr - cr)} strong />
     </div>
   )

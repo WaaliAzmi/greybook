@@ -6,6 +6,8 @@ import type Database from 'better-sqlite3'
 import { calculateTrade } from '@shared/calc'
 import { formatDate } from '@shared/dates'
 import type {
+  EditableRecord,
+  RecordRef,
   BillDetail,
   BillInput,
   Expense,
@@ -52,6 +54,35 @@ import * as expenses from '../db/repos/expenses'
 import * as bills from '../db/repos/bills'
 
 const is = (p: Party, t: PartyType): boolean => p.types.includes(t)
+
+/** One record by kind and id, to open it for editing from a report. */
+export function getRecord(db: Database.Database, ref: RecordRef): EditableRecord {
+  const id = Number(ref?.id)
+  if (!Number.isInteger(id) || id <= 0) throw new AppError('Record not found.')
+  switch (ref.kind) {
+    case 'entry': {
+      const entry = entries.getEntry(db, id)
+      if (entry) return { kind: 'entry', entry }
+      break
+    }
+    case 'payment': {
+      const payment = payments.getPayment(db, id)
+      if (payment) return { kind: 'payment', payment }
+      break
+    }
+    case 'profit': {
+      const profit = profits.getProfit(db, id)
+      if (profit) return { kind: 'profit', profit }
+      break
+    }
+    case 'expense': {
+      const expense = expenses.getExpense(db, id)
+      if (expense) return { kind: 'expense', expense }
+      break
+    }
+  }
+  throw new AppError('Record not found. It may have been deleted.')
+}
 const article = (t: PartyType): string => (t === 'investor' ? 'an' : 'a')
 
 /* ---------- Parties ---------- */

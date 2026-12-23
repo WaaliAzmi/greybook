@@ -80,6 +80,7 @@ function Register(props: {
 
   return (
     <ReportPage
+      editable
       title={party ? `${props.title} · ${party.name}` : `${props.title} · All ${isSale ? 'customers' : 'suppliers'}`}
       tone={kind}
       back={{ label: `Back to all ${isSale ? 'customers' : 'suppliers'}`, onClick: props.onBack }}

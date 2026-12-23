@@ -6,10 +6,10 @@ import logoOnDark from '../../assets/logo-on-dark.png'
 export interface NavItem {
   to: string
   label: string
-  /** shown to admins only (the 'user' role doesn't see the dashboard, investors, reports or statements) */
+  /** shown to admins only (the 'user' role doesn't see the dashboard or the statements) */
   admin?: boolean
   /** a coloured marker: red for purchases, green for sales */
-  tone?: 'purchase' | 'sale'
+  tone?: 'purchase' | 'sale' | 'ledger'
 }
 
 /** The desktop app's Admin menu; another front end can pass its own. */
@@ -32,7 +32,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/payments/received', label: 'Payments Received' },
       { to: '/payments/paid', label: 'Payments Paid' },
       { to: '/parties', label: 'Parties' },
-      { to: '/investors', label: 'Investors', admin: true },
+      { to: '/investors', label: 'Investors' },
       { to: '/brokers', label: 'Brokers' },
       { to: '/expenses', label: 'Expenses' },
       { to: '/qualities', label: 'Qualities' }
@@ -41,14 +41,14 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Reports',
     items: [
-      { to: '/reports/ledger', label: 'Party Ledger', admin: true },
-      { to: '/reports/sales', label: 'Sales Register', tone: 'sale', admin: true },
-      { to: '/reports/purchases', label: 'Purchase Register', tone: 'purchase', admin: true },
-      { to: '/reports/payments', label: 'Payments Ledger', admin: true },
-      { to: '/reports/outstanding', label: 'Outstanding Summary', admin: true },
-      { to: '/reports/lot', label: 'Lot Report', admin: true },
-      { to: '/reports/investor', label: 'Investor Statement', admin: true },
-      { to: '/reports/expenses', label: 'Expense Report', admin: true }
+      { to: '/reports/ledger', label: 'Party Ledger', tone: 'ledger' },
+      { to: '/reports/sales', label: 'Sales Register', tone: 'sale' },
+      { to: '/reports/purchases', label: 'Purchase Register', tone: 'purchase' },
+      { to: '/reports/payments', label: 'Payments Ledger' },
+      { to: '/reports/outstanding', label: 'Outstanding Summary' },
+      { to: '/reports/lot', label: 'Lot Report' },
+      { to: '/reports/investor', label: 'Investor Statement' },
+      { to: '/reports/expenses', label: 'Expense Report' }
     ]
   },
   {

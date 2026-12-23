@@ -151,7 +151,7 @@ export function ExpensesPage(): ReactNode {
   )
 }
 
-function ExpenseForm(props: {
+export function ExpenseForm(props: {
   expense: Expense | null
   categories: ExpenseCategory[]
   onCategoryAdded: (c: ExpenseCategory) => void

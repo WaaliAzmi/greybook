@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { formatPercent, parseMoney, parsePercent, toEditText } from '@shared/money'
+import { formatPercent, parseMoney, parsePercent, toEditText, URDU_SIDES } from '@shared/money'
 import type { Settings } from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp } from '../../context'
@@ -153,8 +153,30 @@ export function SettingsPage({ dataSection }: { dataSection?: ReactNode }): Reac
       </section>
       )}
 
+      <UrduSides />
+
       <ChangePassword />
     </div>
+  )
+}
+
+/** This person's choice (each login has its own): Dr / Cr in plain Urdu. */
+function UrduSides(): ReactNode {
+  const { urduSides, setUrduSides } = useApp()
+  return (
+    <section className="card">
+      <h2>Dr / Cr in Urdu</h2>
+      <label className="check-row">
+        <input type="checkbox" checked={urduSides} onChange={(e) => setUrduSides(e.target.checked)} />
+        <span>
+          Show Dr as <b lang="ur">{URDU_SIDES.Dr}</b> and Cr as <b lang="ur">{URDU_SIDES.Cr}</b>
+        </span>
+      </label>
+      <p className="muted small">
+        Only for you, on this {getPlatform().kind === 'web' ? 'browser' : 'computer'}. Used on screen and in printed reports
+        and PDFs; Excel files keep Dr / Cr.
+      </p>
+    </section>
   )
 }
 

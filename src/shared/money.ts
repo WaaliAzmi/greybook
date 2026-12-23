@@ -75,8 +75,23 @@ export function splitBalance(signedPaisa: number): { amountPaisa: number; side: 
   return { amountPaisa: 0, side: '' }
 }
 
-/** Signed balance → "12,500.00 Dr" / "800.00 Cr" / "0.00" */
-export function formatBalance(signedPaisa: number): string {
+/** Dr / Cr in plain Urdu, for a person who turned "Urdu Dr / Cr" on in Settings. */
+export const URDU_SIDES = { Dr: 'قابل وصول', Cr: 'قابلِ ادائیگی' } as const
+
+/** The screen's choice (set by the app for the logged-in person); prints pass their own. */
+let urduSides = false
+export function setUrduSides(on: boolean): void {
+  urduSides = on
+}
+export const urduSidesOn = (): boolean => urduSides
+
+/** "Dr" / "Cr", or their Urdu words. */
+export function sideText(side: 'Dr' | 'Cr', urdu: boolean = urduSides): string {
+  return urdu ? URDU_SIDES[side] : side
+}
+
+/** Signed balance → "12,500.00 Dr" / "800.00 Cr" / "0.00" (or the Urdu words for Dr / Cr) */
+export function formatBalance(signedPaisa: number, urdu: boolean = urduSides): string {
   const { amountPaisa, side } = splitBalance(signedPaisa)
-  return side ? `${formatAmount(amountPaisa)} ${side}` : formatAmount(0)
+  return side ? `${formatAmount(amountPaisa)} ${sideText(side, urdu)}` : formatAmount(0)
 }

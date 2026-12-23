@@ -42,6 +42,7 @@ function StatementView(props: { investorId: number; onBack: () => void }): React
   const { from, to } = filters.applied
   return (
     <ReportPage
+      editable
       title="Investor Statement"
       back={{ label: 'Back to all investors', onClick: props.onBack }}
       deps={[props.investorId, from, to]}
