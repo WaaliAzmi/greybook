@@ -2,6 +2,9 @@ import type { ReportDoc } from './report'
 import type {
   EditableRecord,
   RecordRef,
+  SimilarQuery,
+  SimilarRecord,
+  BookCheckReport,
   AuthStatus,
   BackupResult,
   Bill,
@@ -119,6 +122,8 @@ export interface ApiMethods {
   'investors.receivedFor': (input: { investorId: number }) => ReceivedForRow[]
   /** one entry, payment, profit or expense, to edit it from a report */
   'records.get': (input: RecordRef) => EditableRecord
+  /** saved records that look like a new one (same party, quality / category, meters or amount, and date) */
+  'records.similar': (input: SimilarQuery) => SimilarRecord[]
   'profits.create': (input: InvestorProfitInput) => InvestorProfit
   'profits.update': (input: InvestorProfitInput & { id: number }) => InvestorProfit
   'profits.delete': (input: { id: number }) => void
@@ -155,6 +160,8 @@ export interface ApiMethods {
   'reports.gstSummary': (input: { from?: string; to?: string }) => GstSummaryReport
   'reports.expenses': (input: { from?: string; to?: string; categoryId?: number }) => ExpenseReport
   'reports.dashboard': (input: { asOf: string }) => DashboardReport
+  /** possible double entries, and the books' figures worked out again and compared */
+  'reports.checkBooks': (input: { asOf: string }) => BookCheckReport
 
   'export.xlsx': (input: { doc: ReportDoc }) => string | null
   'export.pdf': (input: { doc: ReportDoc }) => string | null

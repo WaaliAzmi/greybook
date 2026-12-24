@@ -23,6 +23,7 @@ import {
   ProfitLossPage,
   TrialBalancePage
 } from '../../pages/reports/StatementPages'
+import { CheckBooksPage } from '../../pages/reports/CheckBooksPage'
 import { SettingsPage } from '../../pages/settings/SettingsPage'
 
 /** Where the app opens: the dashboard for admins, Purchases for the 'user' role (no dashboard). */
@@ -58,6 +59,7 @@ export function AppRoutes({ children, settingsData }: { children?: ReactNode; se
       <Route path="/reports/lot" element={<LotReportPage />} />
       <Route path="/reports/investor" element={<InvestorStatementPage />} />
       <Route path="/reports/expenses" element={<ExpenseReportPage />} />
+      {admin && <Route path="/reports/check-books" element={<CheckBooksPage />} />}
       {admin && <Route path="/statements/profit-loss" element={<ProfitLossPage />} />}
       {admin && <Route path="/statements/balance-sheet" element={<BalanceSheetPage />} />}
       {admin && <Route path="/statements/trial-balance" element={<TrialBalancePage />} />}

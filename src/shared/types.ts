@@ -147,6 +147,11 @@ export interface TradeEntryInput {
    * business's own money). Omitted on update = leave the investors as they are.
    */
   investors?: InvestorShareInput[]
+  /**
+   * New records only: a key the form makes once per new record. Saving again with the same key
+   * (Save pressed again after the answer was lost) returns the record already saved.
+   */
+  saveKey?: string
 }
 
 export interface TradeEntry
@@ -204,6 +209,11 @@ export interface PaymentInput {
   percentBp?: number | null
   /** Paid to an investor for one of their "Received for" payments. */
   againstPaymentId?: number | null
+  /**
+   * New records only: a key the form makes once per new record. Saving again with the same key
+   * (Save pressed again after the answer was lost) returns the record already saved.
+   */
+  saveKey?: string
 }
 
 /** The investor's received payment a paid payment or profit owed is for. */
@@ -303,6 +313,11 @@ export interface ExpenseInput {
   mode: PaymentMode
   reference: string | null
   remarks: string | null
+  /**
+   * New records only: a key the form makes once per new record. Saving again with the same key
+   * (Save pressed again after the answer was lost) returns the record already saved.
+   */
+  saveKey?: string
 }
 
 export interface Expense extends ExpenseInput {
@@ -895,4 +910,48 @@ export interface BillCandidates {
   }[]
   /** rated entries without a Reference that aren't on an open bill */
   entries: TradeEntry[]
+}
+
+/* ---------- Double entries and Check books ---------- */
+
+/** A new record to compare with those already saved (before it is saved). */
+export type SimilarQuery =
+  | { kind: 'entry'; entryKind: TradeKind; partyId: number; qualityId: number; metersCm: number; date: string }
+  | { kind: 'payment'; direction: PaymentDirection; account: PaymentAccount; partyId: number; amountPaisa: number; date: string }
+  | { kind: 'expense'; categoryId: number; amountPaisa: number; date: string }
+
+/** A saved record that looks like the new one. */
+export interface SimilarRecord {
+  id: number
+  date: string
+  /** e.g. "Lot 12 · 5,000.00 m · Rs 1,000,000.00" */
+  text: string
+}
+
+/** One finding of a check, and the record to open when there is one. */
+export interface BookCheckItem {
+  text: string
+  /** possible double entries: the records that look the same share a group number */
+  group?: number
+  ref?: RecordRef
+}
+
+export type BookCheckKey = 'doubles' | 'amounts' | 'balances' | 'statements' | 'stock'
+
+export interface BookCheck {
+  key: BookCheckKey
+  title: string
+  /** nothing wrong found (notes alone still pass) */
+  ok: boolean
+  /** one line: what was checked and what was found */
+  summary: string
+  /** what is wrong, or may be (possible double entries) */
+  items: BookCheckItem[]
+  /** worth knowing, but not an error */
+  notes: BookCheckItem[]
+}
+
+export interface BookCheckReport {
+  asOf: string
+  checks: BookCheck[]
 }

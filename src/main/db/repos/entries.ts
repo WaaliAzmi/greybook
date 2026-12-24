@@ -241,12 +241,12 @@ export function insertEntry(db: Database.Database, e: ParsedTradeEntry, c: Trade
     .prepare(
       `INSERT INTO trade_entries (kind, date, temp_slip_date, original_slip_date, reference, lot_no, po, party_id, quality_id, meters_cm, l_short_cm, rejection_cm,
          net_meters_cm, rate_paisa, gst_applicable, gst_rate_bp, amount_ex_gst_paisa, gst_amount_paisa,
-         amount_inc_gst_paisa, remarks, stock_from_entry_id, created_by)
+         amount_inc_gst_paisa, remarks, stock_from_entry_id, save_key, created_by)
        VALUES (@kind, @date, @tempSlipDate, @originalSlipDate, @reference, @lotNo, @po, @partyId, @qualityId, @metersCm, @lShortCm, @rejectionCm,
          @netMetersCm, @ratePaisa, @gstApplicable, @gstRateBp, @amountExGst, @gstAmount,
-         @amountIncGst, @remarks, @stockFrom, @userId)`
+         @amountIncGst, @remarks, @stockFrom, @saveKey, @userId)`
     )
-    .run({ ...params(e, c), userId })
+    .run({ ...params(e, c), saveKey: e.saveKey ?? null, userId })
   return getEntry(db, Number(info.lastInsertRowid))!
 }
 

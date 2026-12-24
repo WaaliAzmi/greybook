@@ -131,10 +131,10 @@ export function getExpense(db: Database.Database, id: number): Expense | null {
 export function insertExpense(db: Database.Database, e: ExpenseInput, userId: number | null): Expense {
   const info = db
     .prepare(
-      `INSERT INTO expenses (date, category_id, amount_paisa, mode, reference, remarks, created_by)
-       VALUES (@date, @categoryId, @amountPaisa, @mode, @reference, @remarks, @userId)`
+      `INSERT INTO expenses (date, category_id, amount_paisa, mode, reference, remarks, save_key, created_by)
+       VALUES (@date, @categoryId, @amountPaisa, @mode, @reference, @remarks, @saveKey, @userId)`
     )
-    .run({ ...e, userId })
+    .run({ ...e, saveKey: e.saveKey ?? null, userId })
   return getExpense(db, Number(info.lastInsertRowid))!
 }
 
@@ -142,7 +142,7 @@ export function updateExpense(db: Database.Database, id: number, e: ExpenseInput
   db.prepare(
     `UPDATE expenses SET date=@date, category_id=@categoryId, amount_paisa=@amountPaisa, mode=@mode, reference=@reference,
        remarks=@remarks, updated_at=datetime('now','localtime') WHERE id=@id`
-  ).run({ ...e, id })
+  ).run({ date: e.date, categoryId: e.categoryId, amountPaisa: e.amountPaisa, mode: e.mode, reference: e.reference, remarks: e.remarks, id })
   return getExpense(db, id)!
 }
 

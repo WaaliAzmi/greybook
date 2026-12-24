@@ -48,7 +48,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/reports/outstanding', label: 'Outstanding Summary' },
       { to: '/reports/lot', label: 'Lot Report' },
       { to: '/reports/investor', label: 'Investor Statement' },
-      { to: '/reports/expenses', label: 'Expense Report' }
+      { to: '/reports/expenses', label: 'Expense Report' },
+      { to: '/reports/check-books', label: 'Check books', admin: true }
     ]
   },
   {

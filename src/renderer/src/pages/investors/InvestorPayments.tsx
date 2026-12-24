@@ -18,6 +18,7 @@ import {
 } from '@shared/types'
 import { call, errorText } from '../../api'
 import { useApp } from '../../context'
+import { okIfLooksSaved, useSaveKey } from '../../hooks/useSaveKey'
 import { Combobox } from '../../components/Combobox'
 import { DataTable, type DataColumn } from '../../components/DataTable'
 import { Calc, Field, Form } from '../../components/Form'
@@ -335,8 +336,9 @@ export function InvestorPaymentForm(props: {
   onClose: () => void
   onSaved: () => void
 }): ReactNode {
-  const { toast } = useApp()
+  const { toast, confirm } = useApp()
   const p = props.payment
+  const saveKeys = useSaveKey()
   const paid = props.direction === 'paid'
   const [date, setDate] = useState(p?.date ?? today())
   const [mode, setMode] = useState<PaymentMode>(p?.mode ?? 'cash')
@@ -388,7 +390,19 @@ export function InvestorPaymentForm(props: {
     setFormError(null)
     try {
       if (p) await call('payments.update', { ...input, id: p.id })
-      else await call('payments.create', input)
+      else {
+        // the same new payment sent again after its answer was lost: it was already checked
+        const ok =
+          saveKeys.sentBefore(input) ||
+          (await okIfLooksSaved(
+            { kind: 'payment', direction: input.direction, account: 'investor', partyId: input.partyId, amountPaisa: input.amountPaisa, date: input.date },
+            'payment',
+            confirm
+          ))
+        if (!ok) return
+        await call('payments.create', { ...input, saveKey: saveKeys.keyFor(input) })
+        saveKeys.saved()
+      }
       toast(p ? 'Payment updated' : 'Payment saved')
       props.onSaved()
       props.onClose()

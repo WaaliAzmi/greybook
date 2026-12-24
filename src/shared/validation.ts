@@ -126,7 +126,8 @@ export const tradeEntrySchema = z
     gstRateBp: z.number().int().nonnegative().max(10000, 'GST % cannot exceed 100'),
     remarks: optText(300),
     stockFromEntryId: z.number().int().positive().nullable().optional(),
-    investors: investorSharesSchema.optional()
+    investors: investorSharesSchema.optional(),
+    saveKey: z.string().min(8).max(64).optional()
   })
   // Older callers send only `date`: it is the original slip date.
   .transform((v) => {
@@ -224,7 +225,8 @@ export const paymentSchema = z
       .max(MAX_PERCENT_BP, 'Percent cannot exceed 1000')
       .nullable()
       .default(null),
-    againstPaymentId: id.nullable().default(null)
+    againstPaymentId: id.nullable().default(null),
+    saveKey: z.string().min(8).max(64).optional()
   })
   .superRefine((v, ctx) => {
     if (v.againstLotNo !== null && v.againstPaymentId !== null) {
@@ -284,8 +286,23 @@ export const expenseSchema = z.object({
   amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
   mode: z.enum(['cash', 'bank', 'cheque', 'online']),
   reference: optText(80),
-  remarks: optText(300)
+  remarks: optText(300),
+  saveKey: z.string().min(8).max(64).optional()
 })
+
+/** A new record to compare with those already saved (Save asks first when one looks the same). */
+export const similarQuerySchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('entry'), entryKind: z.enum(['purchase', 'sale']), partyId: id, qualityId: id, metersCm: scaled, date: isoDate }),
+  z.object({
+    kind: z.literal('payment'),
+    direction: z.enum(['received', 'paid']),
+    account: z.enum(['trade', 'investor', 'broker']),
+    partyId: id,
+    amountPaisa: scaled,
+    date: isoDate
+  }),
+  z.object({ kind: z.literal('expense'), categoryId: id, amountPaisa: scaled, date: isoDate })
+])
 
 /** Ask for a party's total on a lot (for a payment's Percent field). */
 export const lotTotalSchema = z.object({

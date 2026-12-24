@@ -15,11 +15,13 @@ describe('admin-only API methods (desktop)', () => {
     'reports.balanceSheet',
     'reports.trialBalance',
     'reports.cashBook',
-    'reports.gstSummary'
+    'reports.gstSummary',
+    // Check books compares the statements' figures, so it is for admins too
+    'reports.checkBooks'
   ]
 
   it('the dashboard and the statements are for admins', () => {
-    expect(reports.length).toBe(13)
+    expect(reports.length).toBe(14)
     for (const m of adminOnly) expect(accessOf(m), m).toBe('admin')
   })
 
@@ -28,6 +30,7 @@ describe('admin-only API methods (desktop)', () => {
       ...reports.filter((r) => !adminOnly.includes(r)),
       'investors.receivedFor',
       'records.get',
+      'records.similar',
       'profits.create',
       'profits.update',
       'profits.delete',

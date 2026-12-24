@@ -12,6 +12,7 @@ import { Modal } from '../../components/Modal'
 import { FiltersButton, Pager } from '../../components/ListControls'
 import { useFilters, usePagedList } from '../../hooks/usePagedList'
 import { useAltKey } from '../../hooks/useHotkey'
+import { okIfLooksSaved, useSaveKey } from '../../hooks/useSaveKey'
 
 const columns: DataColumn<Expense>[] = [
   { header: 'Date', type: 'date', value: (e) => e.date },
@@ -158,8 +159,9 @@ export function ExpenseForm(props: {
   onClose: () => void
   onSaved: () => void
 }): ReactNode {
-  const { toast } = useApp()
+  const { toast, confirm } = useApp()
   const x = props.expense
+  const saveKeys = useSaveKey()
   const [date, setDate] = useState(x?.date ?? today())
   const [categoryId, setCategoryId] = useState<number | null>(x?.categoryId ?? null)
   const [amount, setAmount] = useState(x ? toEditText(x.amountPaisa) : '')
@@ -192,7 +194,15 @@ export function ExpenseForm(props: {
     setFormError(null)
     try {
       if (x) await call('expenses.update', { ...input, id: x.id })
-      else await call('expenses.create', input)
+      else {
+        // the same new expense sent again after its answer was lost: it was already checked
+        const ok =
+          saveKeys.sentBefore(input) ||
+          (await okIfLooksSaved({ kind: 'expense', categoryId: input.categoryId, amountPaisa: input.amountPaisa, date: input.date }, 'expense', confirm))
+        if (!ok) return
+        await call('expenses.create', { ...input, saveKey: saveKeys.keyFor(input) })
+        saveKeys.saved()
+      }
       toast(x ? 'Expense updated' : 'Expense saved')
       props.onSaved()
       props.onClose()

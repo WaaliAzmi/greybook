@@ -5,6 +5,7 @@ import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared
 import {
   PAYMENT_MODE_LABEL,
   type BalanceSheetReport,
+  type BookCheckReport,
   type CashBookKind,
   type CashBookReport,
   type ExpenseReport,
@@ -337,5 +338,37 @@ export function expenseReportDoc(r: ExpenseReport): ReportDoc {
     sections: r.categoryName ? [list] : [byCategory, list],
     notes: [`Total expenses: ${formatRs(r.totalPaisa)}`],
     fileName: fileName('Expense Report', r.categoryName ?? 'All categories', fileDates(r.from, r.to))
+  }
+}
+
+/* ---------- Check books ---------- */
+
+/** The checks as a report, to print or save: one line per check, then what each found. */
+export function checkBooksDoc(r: BookCheckReport): ReportDoc {
+  const failing = r.checks.filter((c) => !c.ok).length
+  return {
+    title: 'Check books',
+    subtitle: [`As of ${formatDate(r.asOf)}`, failing ? `${failing} of ${r.checks.length} checks need a look` : `All ${r.checks.length} checks passed`],
+    landscape: false,
+    sections: [
+      {
+        columns: [col('check', 'Check'), col('result', 'Result'), col('summary', 'What was checked')],
+        rows: r.checks.map((c) => ({ cells: { check: c.title, result: c.ok ? 'OK' : 'Look at these', summary: c.summary } }))
+      },
+      ...r.checks
+        .filter((c) => c.items.length + c.notes.length > 0)
+        .map(
+          (c): ReportSection => ({
+            heading: c.title,
+            columns: [col('group', 'Set', 'int'), col('text', c.items.length ? 'Found' : 'Note')],
+            rows: [...c.items, ...c.notes].map((i) => ({ cells: { group: i.group ?? null, text: i.text }, ref: i.ref }))
+          })
+        )
+    ],
+    notes: [
+      'Possible double entries: purchases and sales with the same party, quality, meters and date; payments with the same party, amount and date; expenses with the same category, amount and date.',
+      'Each figure on the statements is worked out again from the saved records and compared.'
+    ],
+    fileName: fileName('Check books', fileAsOf(r.asOf))
   }
 }

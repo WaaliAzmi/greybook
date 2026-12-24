@@ -16,6 +16,7 @@ import * as auth from '../services/auth'
 import * as records from '../services/records'
 import * as reports from '../services/reports'
 import * as statements from '../services/statements'
+import * as checks from '../services/checks'
 import { createBackup, restoreBackup } from '../services/backup'
 import { exportPdf, exportXlsx, printReport } from '../services/export'
 
@@ -103,6 +104,7 @@ const handlers: Registry = {
 
   'investors.receivedFor': { access: 'user', run: (i) => reports.receivedFor(getDb(), i.investorId) },
   'records.get': { access: 'user', run: (i) => records.getRecord(getDb(), i) },
+  'records.similar': { access: 'user', run: (i) => checks.similar(getDb(), i) },
   'profits.create': { access: 'user', run: (i, ctx) => records.createProfit(getDb(), i, uid(ctx)) },
   'profits.update': { access: 'user', run: ({ id, ...x }) => records.updateProfit(getDb(), id, x) },
   'profits.delete': { access: 'user', run: (i) => records.deleteProfit(getDb(), i.id) },
@@ -132,6 +134,7 @@ const handlers: Registry = {
   'reports.gstSummary': { access: 'admin', run: (i) => statements.gstSummary(getDb(), i.from, i.to) },
   'reports.expenses': { access: 'user', run: (i) => statements.expenseReport(getDb(), i.from, i.to, i.categoryId) },
   'reports.dashboard': { access: 'admin', run: (i) => statements.dashboard(getDb(), i.asOf) },
+  'reports.checkBooks': { access: 'admin', run: (i) => checks.checkBooks(getDb(), i.asOf) },
 
   'export.xlsx': { access: 'user', run: (i, ctx) => exportXlsx(ctx.win, i.doc) },
   'export.pdf': { access: 'user', run: (i, ctx) => exportPdf(ctx.win, i.doc) },

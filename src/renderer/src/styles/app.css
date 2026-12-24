@@ -261,8 +261,8 @@ table.grid td select { width: auto; padding: 2px 6px; }
   padding: 16px 20px 18px;
 }
 .dialog.wide { width: 860px; }
-.dialog.confirm { width: 420px; }
-.dialog.confirm p { margin: 8px 0 16px; }
+.dialog.confirm { width: 520px; max-width: calc(100vw - 32px); }
+.dialog.confirm p { margin: 8px 0 16px; white-space: pre-line; }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .dialog-head h2 { margin: 0; }
 .actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 14px; }
@@ -531,3 +531,22 @@ table.grid tbody tr.editable:hover { background: var(--accent-soft); }
 .bill-preview { max-height: 62vh; overflow: auto; }
 .dash-warning { margin: 0 0 14px; padding: 10px 14px; border-radius: 8px; background: #fff4dc; color: #8a5a00; border: 1px solid #f3d28b; }
 .report-warning { margin: 10px 0; padding: 8px 12px; border-radius: 8px; background: #fff4dc; color: #8a5a00; border: 1px solid #f3d28b; font-size: 13px; }
+
+/* ---------- check books ---------- */
+.check-list { display: flex; flex-direction: column; gap: 12px; }
+.check-banner { padding: 10px 14px; border-radius: var(--radius); font-weight: 600; }
+.check-banner.ok { background: #e7f4ec; color: var(--ok); }
+.check-banner.warn { background: var(--danger-soft); color: var(--danger); }
+.check-card { border-left: 4px solid var(--ok); }
+.check-card.warn { border-left-color: var(--danger); }
+.check-card h2 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.check-card p { margin: 0 0 8px; }
+.check-mark { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; align-items: center; justify-content: center; font-size: 12px; color: #fff; background: var(--ok); }
+.check-card.warn .check-mark { background: var(--danger); }
+.check-items { width: 100%; border-collapse: collapse; }
+.check-items td { padding: 5px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.check-items tr.group-start td { border-top: 2px solid var(--border-strong); }
+.check-items .check-group { width: 28px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.check-items .actions-col { width: 1%; white-space: nowrap; text-align: right; }
+.check-items .actions-col button + button { margin-left: 4px; }
+.check-notes { margin: 8px 0 0; padding-left: 18px; }

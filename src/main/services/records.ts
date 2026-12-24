@@ -218,8 +218,20 @@ function parseEntry(input: TradeEntryInput): ParsedTradeEntry {
   return parsed.data
 }
 
+/**
+ * The record already saved with this save key, if any: the same Save sent again (its answer was
+ * lost, e.g. on a slow connection) gets that record back instead of making a second copy.
+ */
+function savedWith(db: Database.Database, table: 'trade_entries' | 'payments' | 'expenses', key: string | undefined): number | null {
+  if (!key) return null
+  const r = db.prepare(`SELECT id FROM ${table} WHERE save_key = ?`).get(key) as { id: number } | undefined
+  return r?.id ?? null
+}
+
 export function createEntry(db: Database.Database, input: TradeEntryInput, userId: number | null): TradeEntry {
   const e = parseEntry(input)
+  const again = savedWith(db, 'trade_entries', e.saveKey)
+  if (again !== null) return entries.getEntry(db, again)!
   checkParty(db, e.partyId, sideForKind(e.kind))
   checkQuality(db, e.qualityId)
   const shares = e.kind === 'purchase' ? (e.investors ?? []) : []
@@ -427,6 +439,8 @@ function checkReceivedFor(db: Database.Database, againstPaymentId: number | null
 
 export function createPayment(db: Database.Database, input: PaymentInput, userId: number | null): Payment {
   const p = parsePayment(input)
+  const again = savedWith(db, 'payments', p.saveKey)
+  if (again !== null) return payments.getPayment(db, again)!
   const party = checkPaymentParty(db, p.partyId, p.direction, p.account)
   checkReceivedFor(db, p.againstPaymentId, party)
   return payments.insertPayment(db, p, userId)
@@ -534,6 +548,8 @@ function parseExpense(db: Database.Database, input: ExpenseInput, previousCatego
 }
 
 export function createExpense(db: Database.Database, input: ExpenseInput, userId: number | null): Expense {
+  const again = savedWith(db, 'expenses', input.saveKey)
+  if (again !== null) return expenses.getExpense(db, again)!
   return expenses.insertExpense(db, parseExpense(db, input), userId)
 }
 

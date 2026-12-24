@@ -18,6 +18,7 @@ import { isIsoDate } from '@shared/dates'
 import { paidTag, paymentForText } from '../reports/docs'
 import { call, errorText } from '../../api'
 import { useApp, useLoader } from '../../context'
+import { okIfLooksSaved, useSaveKey } from '../../hooks/useSaveKey'
 import { DataTable, type DataColumn } from '../../components/DataTable'
 import { Calc, Field, Form } from '../../components/Form'
 import { DateInput, DateRange, DecimalInput, IntInput } from '../../components/inputs'
@@ -278,8 +279,9 @@ export function PaymentForm(props: {
   onClose: () => void
   onSaved: () => void
 }): ReactNode {
-  const { toast } = useApp()
+  const { toast, confirm } = useApp()
   const p = props.payment
+  const saveKeys = useSaveKey()
   const [date, setDate] = useState(p?.date ?? today())
   const [partyId, setPartyId] = useState<number | null>(p?.partyId ?? props.defaultPartyId ?? null)
   const [amount, setAmount] = useState(p ? toEditText(p.amountPaisa) : '')
@@ -355,7 +357,19 @@ export function PaymentForm(props: {
     setFormError(null)
     try {
       if (p) await call('payments.update', { ...input, id: p.id })
-      else await call('payments.create', input)
+      else {
+        // the same new payment sent again after its answer was lost: it was already checked
+        const ok =
+          saveKeys.sentBefore(input) ||
+          (await okIfLooksSaved(
+            { kind: 'payment', direction: input.direction, account: input.account ?? 'trade', partyId: input.partyId, amountPaisa: input.amountPaisa, date: input.date },
+            'payment',
+            confirm
+          ))
+        if (!ok) return
+        await call('payments.create', { ...input, saveKey: saveKeys.keyFor(input) })
+        saveKeys.saved()
+      }
       toast(p ? 'Payment updated' : 'Payment saved')
       props.onSaved()
       props.onClose()

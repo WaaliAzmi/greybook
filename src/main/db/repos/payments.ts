@@ -158,11 +158,11 @@ export function insertPayment(db: Database.Database, p: PaymentInput, userId: nu
   const info = db
     .prepare(
       `INSERT INTO payments (direction, account, date, party_id, amount_paisa, mode, reference, against_lot_no, remarks,
-         percent_bp, against_payment_id, created_by)
+         percent_bp, against_payment_id, save_key, created_by)
        VALUES (@direction, @account, @date, @partyId, @amountPaisa, @mode, @reference, @againstLotNo, @remarks,
-         @percentBp, @againstPaymentId, @userId)`
+         @percentBp, @againstPaymentId, @saveKey, @userId)`
     )
-    .run({ ...params(p), userId })
+    .run({ ...params(p), saveKey: p.saveKey ?? null, userId })
   return getPayment(db, Number(info.lastInsertRowid))!
 }
 

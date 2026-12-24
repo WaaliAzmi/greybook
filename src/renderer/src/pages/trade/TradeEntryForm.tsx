@@ -18,6 +18,7 @@ import { QualityCombobox } from '../../components/QualityCombobox'
 import { isIsoDate } from '@shared/dates'
 import { call, errorText } from '../../api'
 import { useApp } from '../../context'
+import { okIfLooksSaved, useSaveKey } from '../../hooks/useSaveKey'
 import { Calc, Field, Form } from '../../components/Form'
 import { DateInput, DecimalInput, IntInput } from '../../components/inputs'
 import { Modal } from '../../components/Modal'
@@ -121,6 +122,7 @@ export function TradeEntryForm(props: {
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveKeys = useSaveKey()
   const lotRef = useRef<HTMLInputElement>(null)
   const gstRef = useRef<HTMLInputElement>(null)
   const set = <K extends keyof FormState>(k: K, v: FormState[K]): void => setF((s) => ({ ...s, [k]: v }))
@@ -260,7 +262,9 @@ export function TradeEntryForm(props: {
         props.onPartyChanged?.()
         toast(`${party.name} is now also a ${side}`)
       }
-      if (props.kind === 'purchase' && input.lotNo !== null) {
+      // the same new entry sent again after its answer was lost: it was already checked
+      const again = !props.entry && saveKeys.sentBefore(input)
+      if (props.kind === 'purchase' && input.lotNo !== null && !again) {
         const dup = await call('entries.lotInUse', {
           kind: 'purchase',
           lotNo: input.lotNo,
@@ -277,6 +281,25 @@ export function TradeEntryForm(props: {
           return
         }
       }
+      if (
+        !props.entry &&
+        !again &&
+        input.qualityId !== null &&
+        !(await okIfLooksSaved(
+          {
+            kind: 'entry',
+            entryKind: props.kind,
+            partyId: input.partyId,
+            qualityId: input.qualityId,
+            metersCm: input.metersCm,
+            date: (input.originalSlipDate ?? input.tempSlipDate)!
+          },
+          noun.toLowerCase(),
+          confirm
+        ))
+      ) {
+        return
+      }
       const lotText = input.lotNo !== null ? `Lot ${input.lotNo}` : 'no Lot No. yet'
       if (props.entry) {
         await call('entries.update', { ...input, id: props.entry.id })
@@ -284,7 +307,8 @@ export function TradeEntryForm(props: {
         props.onSaved()
         props.onClose()
       } else {
-        await call('entries.create', input)
+        await call('entries.create', { ...input, saveKey: saveKeys.keyFor(input) })
+        saveKeys.saved()
         toast(`${noun} saved (${lotText})`)
         props.onSaved()
         // ready for the next entry (often the next quality of the same contract and slip): keep the
