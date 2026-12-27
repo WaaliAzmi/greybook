@@ -43,6 +43,7 @@ const columns: DataColumn<Payment>[] = [
     tag: (p) => (p.lotPaidInFull && p.againstLotNo !== null ? paidTag(p.direction) : null)
   },
   { header: '%', type: 'percent', value: (p) => p.percentBp },
+  { header: 'For', type: 'text', value: (p) => (p.account === 'other' ? 'Other' : 'Cloth') },
   { header: 'Remarks', type: 'text', value: (p) => paymentForText(p) }
 ]
 
@@ -176,9 +177,10 @@ function PartyPayments(props: {
   const filters = useFilters({ from: '', to: '', search: '' })
   const { from, to, search } = filters.applied
   const account: PaymentAccount = props.broker ? 'broker' : 'trade'
+  // Payments Received / Paid: For: Cloth (trade) and For: Other
   const list = usePagedList(`payments.${account}.${direction}`, (q) => call('payments.page', q), {
     direction,
-    account,
+    ...(props.broker ? { account } : { accounts: ['trade', 'other'] as PaymentAccount[] }),
     partyId: props.party.id,
     from: from || undefined,
     to: to || undefined,
@@ -210,7 +212,9 @@ function PartyPayments(props: {
   const n = list.data?.total ?? 0
   // every row is this party: no party column
   // every row is this party: no party column; a broker's payments are never against a lot
-  const cols = columns.filter((c) => c.header !== 'Party' && (!props.broker || (c.header !== 'Against Lot' && c.header !== '%')))
+  const cols = columns.filter(
+    (c) => c.header !== 'Party' && (!props.broker || (c.header !== 'Against Lot' && c.header !== '%' && c.header !== 'For'))
+  )
   const idx = (h: string): number => cols.findIndex((c) => c.header === h)
 
   return (
@@ -282,6 +286,18 @@ export function PaymentForm(props: {
   const { toast, confirm } = useApp()
   const p = props.payment
   const saveKeys = useSaveKey()
+  // For: Cloth (the party's supplier / customer account) or Other (its Other account: not for cloth)
+  // a new payment from inside a party that is not a customer (supplier) here, e.g. an Other account, is For: Other
+  const notTrade = props.defaultPartyId !== undefined && props.parties.length > 0 && !props.parties.some((x) => x.id === props.defaultPartyId)
+  const [account, setAccount] = useState<PaymentAccount>(p?.account ?? (props.broker ? 'broker' : notTrade ? 'other' : 'trade'))
+  const other = account === 'other'
+  const everyone = useLoader(
+    () => (other ? call('parties.list', { includeInactive: true }) : Promise.resolve(null)),
+    [other]
+  )
+  const formParties = other
+    ? (everyone.data ?? []).filter((x) => x.isActive || x.id === p?.partyId)
+    : props.parties
   const [date, setDate] = useState(p?.date ?? today())
   const [partyId, setPartyId] = useState<number | null>(p?.partyId ?? props.defaultPartyId ?? null)
   const [amount, setAmount] = useState(p ? toEditText(p.amountPaisa) : '')
@@ -297,7 +313,7 @@ export function PaymentForm(props: {
   const [busy, setBusy] = useState(false)
 
   // the party's total with GST under this lot, and what's already paid / received against it
-  const lotNo = lot && !props.broker ? Number(lot) : null
+  const lotNo = lot && account === 'trade' ? Number(lot) : null
   const lotInfo = useLoader(
     () =>
       partyId && lotNo
@@ -343,7 +359,7 @@ export function PaymentForm(props: {
     if (Object.keys(e).length) return
     const input: PaymentInput = {
       direction: props.direction,
-      account: props.broker ? 'broker' : 'trade',
+      account,
       date,
       partyId: partyId!,
       amountPaisa: amountPaisa!,
@@ -398,16 +414,45 @@ export function PaymentForm(props: {
               }}
             />
           </Field>
+          {!props.broker && (
+            <Field label="For" className="span-2">
+              {p ? (
+                <input value={other ? 'Other (not for cloth)' : 'Cloth'} readOnly />
+              ) : (
+                <select
+                  value={account}
+                  onChange={(e) => {
+                    setAccount(e.target.value as PaymentAccount)
+                    setLot('')
+                    setPercent('')
+                  }}
+                >
+                  <option value="trade">Cloth ({props.direction === 'received' ? 'from a customer' : 'to a supplier'})</option>
+                  <option value="other">Other: not for cloth (settles the party's Other entries)</option>
+                </select>
+              )}
+            </Field>
+          )}
           <Field
-            label={props.broker ? 'Paid to (Broker)' : props.direction === 'received' ? 'Received from (Customer)' : 'Paid to (Supplier)'}
+            label={
+              props.broker
+                ? 'Paid to (Broker)'
+                : other
+                  ? props.direction === 'received'
+                    ? 'Received from (any party)'
+                    : 'Paid to (any party)'
+                  : props.direction === 'received'
+                    ? 'Received from (Customer)'
+                    : 'Paid to (Supplier)'
+            }
             error={errors.party}
             className="span-2"
           >
             <PartyCombobox
-              parties={props.parties}
+              parties={formParties}
               value={partyId}
               onChange={setPartyId}
-              side={props.broker ? 'broker' : props.direction === 'received' ? 'customer' : 'supplier'}
+              side={props.broker ? 'broker' : other ? undefined : props.direction === 'received' ? 'customer' : 'supplier'}
             />
           </Field>
           <Field label="Mode">
@@ -422,7 +467,7 @@ export function PaymentForm(props: {
           <Field label="Reference / Cheque No." error={errors.reference}>
             <input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={80} />
           </Field>
-          {!props.broker && (
+          {account === 'trade' && (
             <Field label="Against Lot No. (optional)">
               <IntInput value={lot} onChange={setLot} />
             </Field>

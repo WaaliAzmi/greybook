@@ -1,4 +1,5 @@
-import { type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import type { BalanceAccount } from '@shared/types'
 import { today } from '@shared/dates'
 import { call } from '../../api'
 import { useLoader } from '../../context'
@@ -8,14 +9,17 @@ import { FiltersButton } from '../../components/ListControls'
 import { useFilters } from '../../hooks/usePagedList'
 import { outstandingDoc } from './docs'
 import { ReportPage } from './ReportPage'
-import { BalanceViewSelect, useBalanceView } from './BalanceView'
+import { AccountTypeSelect } from './BalanceView'
 
-/** Every party's balance as of today; another date, a quality or hiding zero balances behind Filters. */
+/**
+ * Every party's balance as of today: each party's accounts netted into one balance (Type All), or
+ * one account (a type). Another date, a quality or hiding zero balances behind Filters.
+ */
 export function OutstandingPage(): ReactNode {
   const filters = useFilters({ asOf: '', qualityId: null as number | null, hideZero: false })
   const { asOf, qualityId, hideZero } = filters.applied
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
-  const [view, setView] = useBalanceView()
+  const [view, setView] = useState<'' | BalanceAccount>('')
   return (
     <ReportPage
       title="Outstanding Summary"
@@ -25,7 +29,7 @@ export function OutstandingPage(): ReactNode {
       }
       filters={
         <>
-        {qualityId === null && <BalanceViewSelect value={view} onChange={setView} typeLabel="Each type separately" />}
+        {qualityId === null && <AccountTypeSelect value={view} onChange={setView} />}
         <FiltersButton activeCount={filters.activeCount} onApply={filters.apply} onClear={filters.clear}>
           <label className="field inline">
             <span>As of</span>

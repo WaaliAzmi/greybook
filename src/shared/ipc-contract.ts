@@ -23,7 +23,12 @@ import type {
   ExpenseInput,
   DashboardReport,
   ExpenseReport,
+  FixedAsset,
   GstSummaryReport,
+  OtherEntry,
+  OtherEntryFilter,
+  OtherEntryInput,
+  OtherEntryTotals,
   InvestorProfit,
   InvestorProfitInput,
   InvestorReport,
@@ -120,7 +125,7 @@ export interface ApiMethods {
 
   /** the investor's received payments with profit owed and paid for each (for "Paid for" / "Received for") */
   'investors.receivedFor': (input: { investorId: number }) => ReceivedForRow[]
-  /** one entry, payment, profit or expense, to edit it from a report */
+  /** one entry, payment, profit, expense or Other entry, to edit it from a report */
   'records.get': (input: RecordRef) => EditableRecord
   /** saved records that look like a new one (same party, quality / category, meters or amount, and date) */
   'records.similar': (input: SimilarQuery) => SimilarRecord[]
@@ -136,6 +141,14 @@ export interface ApiMethods {
   'expenses.create': (input: ExpenseInput) => Expense
   'expenses.update': (input: ExpenseInput & { id: number }) => Expense
   'expenses.delete': (input: { id: number }) => void
+
+  /** Other entries: amounts owed that are not for cloth (a fixed asset bought or sold, other income or expense) */
+  'others.page': (input: OtherEntryFilter & PageQuery) => PageOf<OtherEntry, OtherEntryTotals>
+  'others.create': (input: OtherEntryInput) => OtherEntry
+  'others.update': (input: OtherEntryInput & { id: number }) => OtherEntry
+  'others.delete': (input: { id: number }) => void
+  /** fixed assets bought and not sold, for "Asset sold"; with saleId, also the asset that entry sold */
+  'others.assets': (input: { saleId?: number }) => FixedAsset[]
 
   /** from omitted = from the beginning */
   /** account omitted = all of the party's accounts together */

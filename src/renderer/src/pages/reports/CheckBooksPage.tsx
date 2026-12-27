@@ -10,10 +10,11 @@ import { useFilters } from '../../hooks/usePagedList'
 import { EditRecord } from './EditRecord'
 import { checkBooksDoc } from './statementDocs'
 
-const DELETE: Record<'entry' | 'payment' | 'expense', (id: number) => Promise<void>> = {
+const DELETE: Record<'entry' | 'payment' | 'expense' | 'other', (id: number) => Promise<void>> = {
   entry: (id) => call('entries.delete', { id }),
   payment: (id) => call('payments.delete', { id }),
-  expense: (id) => call('expenses.delete', { id })
+  expense: (id) => call('expenses.delete', { id }),
+  other: (id) => call('others.delete', { id })
 }
 
 function Items(props: { check: BookCheck; onOpen: (r: RecordRef) => void; onDelete: (item: BookCheckItem) => void }): ReactNode {

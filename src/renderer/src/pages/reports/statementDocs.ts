@@ -69,6 +69,23 @@ function stockMatchSection(r: ProfitLossReport): ReportSection {
   }
 }
 
+/** Other entries on the P&L: other income, other expenses, and the gain or loss on each asset sold. */
+function otherLines(r: ProfitLossReport): ReportRow[] {
+  if (!r.otherIncomePaisa && !r.otherExpensesPaisa && r.assetSales.length === 0) return []
+  return [
+    line('Other income and expenses (Other entries)', null, null, 'bold'),
+    ...(r.otherIncomePaisa ? [line('   Other income', r.otherIncomePaisa)] : []),
+    ...(r.otherExpensesPaisa ? [line('   Less: Other expenses', -r.otherExpensesPaisa)] : []),
+    ...r.assetSales.map((s) =>
+      line(
+        `   ${s.pricePaisa >= s.costPaisa ? 'Gain' : 'Loss'} on ${s.description} sold ${formatDate(s.date)} (for ${formatRs(s.pricePaisa)}, cost ${formatRs(s.costPaisa)})`,
+        s.pricePaisa - s.costPaisa
+      )
+    ),
+    line('   Net other income', null, r.otherIncomePaisa - r.otherExpensesPaisa + r.assetGainPaisa)
+  ]
+}
+
 export function profitLossDoc(r: ProfitLossReport): ReportDoc {
   const net = r.netProfitPaisa
   const rows: ReportRow[] = [
@@ -86,7 +103,8 @@ export function profitLossDoc(r: ProfitLossReport): ReportDoc {
     ...r.expenses.map((e) => line(`   ${e.name}`, e.amountPaisa)),
     ...(r.brokeragePaisa ? [line('   Brokerage (paid to brokers)', r.brokeragePaisa)] : []),
     ...(r.investorProfitPaisa ? [line("   Investors' profit (profit owed)", r.investorProfitPaisa)] : []),
-    line('   Total expenses', null, -(r.expensesPaisa + r.brokeragePaisa + r.investorProfitPaisa))
+    line('   Total expenses', null, -(r.expensesPaisa + r.brokeragePaisa + r.investorProfitPaisa)),
+    ...otherLines(r)
   ]
   return {
     title: 'Profit & Loss Statement',
@@ -118,17 +136,18 @@ export function balanceSheetDoc(r: BalanceSheetReport): ReportDoc {
   // what the records leave unexplained: cash, bank and the owner's capital, as one figure
   const balancing = r.balancingPaisa
   const balancingName = 'Cash, bank & capital (balancing figure)'
+  const parties = (n: number): string => ` (${n} ${n === 1 ? 'party' : 'parties'})`
+  const accounts = (n: number): string => ` (${n} ${n === 1 ? 'account' : 'accounts'})`
   const assets = nonZero([
     item('Stock (unsold cloth, at cost)', r.stockPaisa),
-    item('Receivable from customers', r.receivableFromCustomersPaisa),
-    item('Advances to suppliers', r.advancesToSuppliersPaisa),
-    item('Due from investors', r.dueFromInvestorsPaisa),
+    item('Fixed assets (at cost)', r.fixedAssetsPaisa),
+    item('Receivable from parties' + parties(r.receivableCount), r.receivablePaisa),
+    item('Receivable from Other accounts' + accounts(r.accountsReceivableCount), r.accountsReceivablePaisa),
     item('GST recoverable (input more than output)', r.gstRecoverablePaisa)
   ])
   const liabilities = nonZero([
-    item('Payable to suppliers', r.payableToSuppliersPaisa),
-    item('Advances from customers', r.advancesFromCustomersPaisa),
-    item('Investors (capital and profit owed)', r.investorFundsPaisa),
+    item('Payable to parties' + parties(r.payableCount), r.payablePaisa),
+    item('Payable to Other accounts' + accounts(r.accountsPayableCount), r.accountsPayablePaisa),
     item('GST payable (output more than input)', r.gstPayablePaisa)
   ])
   if (balancing > 0) liabilities.push({ style: 'muted', cells: { item: balancingName, amount: balancing } })
@@ -141,6 +160,12 @@ export function balanceSheetDoc(r: BalanceSheetReport): ReportDoc {
     totals: { style: 'bold', cells: { item: 'Total', amount: total } },
     emptyText: 'None'
   })
+  const assetsSection: ReportSection = {
+    heading: 'Fixed assets (bought by Other entries, at cost)',
+    columns: [col('date', 'Bought', 'date'), col('asset', 'Asset'), col('party', 'From'), col('cost', 'Cost', 'money')],
+    rows: r.fixedAssets.map((a) => ({ cells: { date: a.date, asset: a.description, party: a.partyName ?? 'Paid at once (no party)', cost: a.costPaisa } })),
+    totals: { cells: { date: null, asset: 'Total', cost: r.fixedAssetsPaisa } }
+  }
   const stock: ReportSection = {
     heading: 'Stock by lot (purchases without a Lot No. by quality)',
     columns: [
@@ -172,11 +197,11 @@ export function balanceSheetDoc(r: BalanceSheetReport): ReportDoc {
     subtitle: [`As of ${formatDate(r.asOf)}`],
     landscape: false,
     sideBySide: true,
-    sections: [side('Assets', assets), side('Liabilities', liabilities), stock],
+    sections: [side('Assets', assets), side('Liabilities', liabilities), ...(r.fixedAssets.length ? [assetsSection] : []), stock],
     notes: [
       ...unratedNote(r.unratedCount),
-      'GreyBook records what parties owe and are owed, stock and GST, but not the cash and bank balances or the owner\'s capital. Their total is shown as one balancing figure.',
-      'Receivables and payables include opening balances. A party with more than one type is counted in each of its accounts.'
+      'GreyBook records what parties owe and are owed, stock, fixed assets and GST, but not the cash and bank balances or the owner\'s capital. Their total is shown as one balancing figure.',
+      'Each party\'s accounts (supplier, customer, investor and Other) are netted into one balance: receivable when the party owes us, payable when we owe it. Opening balances are included. Other accounts (not trading parties, e.g. a loan) are on their own lines.'
     ],
     fileName: fileName('Balance Sheet', fileAsOf(r.asOf))
   }
@@ -247,7 +272,7 @@ export function cashBookDoc(r: CashBookReport): ReportDoc {
       }
     ],
     notes: [
-      'Every payment received and paid (customers, suppliers, investors, brokers) and every expense, by mode. Bank = bank, cheque and online.',
+      'Every payment received and paid (customers, suppliers, investors, brokers, For: Other), every expense and every Other entry paid or received at once (no party), by mode. Bank = bank, cheque and online.',
       'The opening amount comes from Settings (opening cash / bank before the first record).'
     ],
     fileName: fileName('Cash and Bank Book', r.book === 'all' ? null : r.book === 'cash' ? 'Cash' : 'Bank', fileDates(r.from, r.to))

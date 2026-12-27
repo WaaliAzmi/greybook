@@ -7,9 +7,11 @@ import {
   buildBookCheck,
   entryText,
   expenseText,
+  otherText,
   paymentText,
   type CheckEntry,
   type CheckExpense,
+  type CheckOther,
   type CheckPayment,
   type CheckProfit
 } from '@shared/checks'
@@ -72,6 +74,9 @@ const PAYMENT_SQL = `SELECT y.id, y.date, y.direction, y.account, y.party_id AS 
   FROM payments y JOIN parties p ON p.id = y.party_id`
 const EXPENSE_SQL = `SELECT x.id, x.date, x.category_id AS categoryId, c.name AS category, x.amount_paisa AS amountPaisa
   FROM expenses x JOIN expense_categories c ON c.id = x.category_id`
+const OTHER_SQL = `SELECT o.id, o.date, o.party_id AS partyId, p.name AS partyName, o.mode, o.side, o.kind, o.asset_entry_id AS assetEntryId,
+    o.amount_paisa AS amountPaisa, o.description
+  FROM other_entries o LEFT JOIN parties p ON p.id = o.party_id`
 
 /** Saved records that look like a new one: Save shows them and asks before saving another. */
 export function similar(db: Database.Database, input: SimilarQuery): SimilarRecord[] {
@@ -90,6 +95,12 @@ export function similar(db: Database.Database, input: SimilarQuery): SimilarReco
       .all(q.direction, q.account, q.partyId, q.amountPaisa, q.date) as CheckPayment[]
     return rows.map((p) => ({ id: p.id, date: p.date, text: paymentText(p) }))
   }
+  if (q.kind === 'other') {
+    const rows = db
+      .prepare(`${OTHER_SQL} WHERE o.side = ? AND o.party_id IS ? AND o.amount_paisa = ? AND o.date = ? ORDER BY o.id`)
+      .all(q.side, q.partyId, q.amountPaisa, q.date) as CheckOther[]
+    return rows.map((o) => ({ id: o.id, date: o.date, text: otherText(o) }))
+  }
   const rows = db
     .prepare(`${EXPENSE_SQL} WHERE x.category_id = ? AND x.amount_paisa = ? AND x.date = ? ORDER BY x.id`)
     .all(q.categoryId, q.amountPaisa, q.date) as CheckExpense[]
@@ -106,6 +117,7 @@ export function checkBooks(db: Database.Database, asOf: string): BookCheckReport
     profits: db
       .prepare('SELECT id, date, investor_id AS investorId, amount_paisa AS amountPaisa FROM investor_profits')
       .all() as CheckProfit[],
+    others: db.prepare(OTHER_SQL).all() as CheckOther[],
     parties: partyTotals(db, asOf).map(outstandingRow),
     trialBalance: trialBalance(db, asOf),
     balanceSheet: balanceSheet(db, asOf),

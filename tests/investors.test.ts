@@ -146,7 +146,7 @@ describe('investor parties', () => {
     expect(ledger.closingPaisa).toBe(-100000 - 5000000 + 1000000)
     const row = reports.outstanding(db, '2026-03-31').rows.find((r) => r.partyId === i)!
     expect(row).toMatchObject({ types: ['investor'], investorReceivedPaisa: 5000000, investorPaidPaisa: 1000000, balancePaisa: -4100000 })
-    expect(row.balances).toEqual({ supplier: 0, customer: 0, investor: -4100000 })
+    expect(row.balances).toEqual({ supplier: 0, customer: 0, investor: -4100000, other: 0 })
   })
 
   it('guards type changes and deletion', () => {

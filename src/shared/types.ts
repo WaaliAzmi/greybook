@@ -1,20 +1,37 @@
 export type Role = 'admin' | 'user'
-/** What a party is to the business. A party can be several of these, except a broker (alone). */
-export type PartyType = 'supplier' | 'customer' | 'investor' | 'broker'
+/**
+ * What a party is to the business. A party can be several of these, except a broker and an Other
+ * account (each alone). An Other account is not a trading party (e.g. "Car loan", "Director"): it
+ * only has an Other account, for Other entries and payments For: Other.
+ */
+export type PartyType = 'supplier' | 'customer' | 'investor' | 'broker' | 'account'
 export type Side = 'Dr' | 'Cr'
 export type TradeKind = 'purchase' | 'sale'
 export type PaymentDirection = 'received' | 'paid'
 export type PaymentMode = 'cash' | 'bank' | 'cheque' | 'online'
 /**
  * Which of the party's accounts a payment belongs to, decided by where it is recorded:
- * Payments Received / Paid = 'trade' (customer / supplier), Investors = 'investor', Brokers = 'broker'.
+ * Payments Received / Paid = 'trade' (customer / supplier) or 'other' (For: Other, not cloth),
+ * Investors = 'investor', Brokers = 'broker'.
  */
-export type PaymentAccount = 'trade' | 'investor' | 'broker'
-/** The accounts that carry a balance of their own. A broker's payments are expenses (brokerage). */
+export type PaymentAccount = 'trade' | 'investor' | 'broker' | 'other'
+/** The accounts a party type gives, each with an opening balance. A broker's payments are expenses (brokerage). */
 export type AccountType = 'supplier' | 'customer' | 'investor'
+/**
+ * The accounts that carry a balance: the party type accounts, and 'other' (Other entries and the
+ * payments For: Other), which any party can have.
+ */
+export type BalanceAccount = AccountType | 'other'
 
-export const PARTY_TYPES: PartyType[] = ['supplier', 'customer', 'investor', 'broker']
+export const PARTY_TYPES: PartyType[] = ['supplier', 'customer', 'investor', 'broker', 'account']
 export const ACCOUNT_TYPES: AccountType[] = ['supplier', 'customer', 'investor']
+export const BALANCE_ACCOUNTS: BalanceAccount[] = ['supplier', 'customer', 'investor', 'other']
+export const BALANCE_ACCOUNT_LABEL: Record<BalanceAccount, string> = {
+  supplier: 'Supplier',
+  customer: 'Customer',
+  investor: 'Investor',
+  other: 'Other'
+}
 
 export const PAYMENT_MODES: PaymentMode[] = ['cash', 'bank', 'cheque', 'online']
 export const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
@@ -28,13 +45,15 @@ export const PARTY_TYPE_LABEL: Record<PartyType, string> = {
   supplier: 'Supplier',
   customer: 'Customer',
   investor: 'Investor',
-  broker: 'Broker'
+  broker: 'Broker',
+  account: 'Other account'
 }
 
 export const PAYMENT_ACCOUNT_LABEL: Record<PaymentAccount, string> = {
   trade: 'Trade',
   investor: 'Investor',
-  broker: 'Broker'
+  broker: 'Broker',
+  other: 'Other'
 }
 
 /** "Supplier + Investor" */
@@ -45,6 +64,8 @@ export function partyTypesText(types: PartyType[]): string {
 }
 
 export const hasType = (p: { types: PartyType[] }, t: PartyType): boolean => p.types.includes(t)
+/** an Other account (not a trading party) */
+export const isOtherAccount = (p: { types: PartyType[] }): boolean => p.types.includes('account')
 
 /** 100% in basis points: an investor's share of a purchase is 1..10000 */
 export const FULL_SHARE_BP = 10000
@@ -259,8 +280,79 @@ export interface InvestorProfitInput {
   remarks: string | null
 }
 
+/* ---------- Other entries ---------- */
+
+/** What an Other entry's amount is for: a fixed asset bought or sold, or other income / expense. */
+export type OtherKind = 'asset' | 'other'
+
+/**
+ * An amount that is not for cloth: Dr = the party owes us, Cr = we owe the party.
+ *   asset, Cr: a fixed asset bought from the party, on the Balance Sheet at cost
+ *   asset, Dr: a fixed asset sold to the party (assetEntryId: the entry that bought it); the price
+ *              less the cost is a gain or loss on the Profit & Loss
+ *   other, Dr: other income;  other, Cr: other expense
+ * With a party (or an Other account) it goes on that party's Other account; payments For: Other
+ * settle it. With no party it is paid (Cr) or received (Dr) at once, by its mode.
+ */
+export interface OtherEntryInput {
+  date: string
+  /** null: paid or received at once, by mode */
+  partyId: number | null
+  /** with no party only: how it was paid or received; null with a party */
+  mode: PaymentMode | null
+  side: Side
+  kind: OtherKind
+  /** asset sold (kind 'asset', side Dr): the Other entry that bought it; otherwise null */
+  assetEntryId: number | null
+  amountPaisa: number
+  /** what it is for; for an asset bought, the asset's name ("Tucson car") */
+  description: string
+  /** new records only, as on PaymentInput */
+  saveKey?: string
+}
+
+export interface OtherEntry extends OtherEntryInput {
+  id: number
+  /** null: no party (paid or received at once) */
+  partyName: string | null
+  /** the party is an Other account */
+  partyIsAccount: boolean
+  /** asset sold: the asset as bought */
+  asset: { description: string; date: string; costPaisa: number } | null
+  /** asset bought: the entry that sold it, if any */
+  soldById: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface OtherEntryFilter {
+  from?: string
+  to?: string
+  partyId?: number
+  kind?: OtherKind
+  side?: Side
+  /** part of the description */
+  search?: string
+}
+
+export interface OtherEntryTotals {
+  /** Dr entries (they owe us, or received) and Cr entries (we owe them, or paid) */
+  theyOwePaisa: number
+  weOwePaisa: number
+}
+
+/** A fixed asset held on a date: the Other entry that bought it, at cost. */
+export interface FixedAsset {
+  entryId: number
+  date: string
+  description: string
+  /** null: bought for cash or bank, no party */
+  partyName: string | null
+  costPaisa: number
+}
+
 /** One saved record, pointed to from a report row so it can be opened for editing. */
-export type RecordKind = 'entry' | 'payment' | 'profit' | 'expense'
+export type RecordKind = 'entry' | 'payment' | 'profit' | 'expense' | 'other'
 export interface RecordRef {
   kind: RecordKind
   id: number
@@ -271,6 +363,7 @@ export type EditableRecord =
   | { kind: 'payment'; payment: Payment }
   | { kind: 'profit'; profit: InvestorProfit }
   | { kind: 'expense'; expense: Expense }
+  | { kind: 'other'; other: OtherEntry }
 
 export interface InvestorProfit extends InvestorProfitInput {
   id: number
@@ -375,6 +468,8 @@ export interface PaymentFilter {
   direction?: PaymentDirection
   /** omitted = every account */
   account?: PaymentAccount
+  /** any of these accounts (Payments Received / Paid: trade and other) */
+  accounts?: PaymentAccount[]
   from?: string
   to?: string
   partyId?: number
@@ -438,7 +533,7 @@ export interface QualityFilter {
 /* ---------- Reports ---------- */
 
 /** A party's ledger: every account together (null), or one account; 'broker' = its payments. */
-export type LedgerView = AccountType | 'broker' | null
+export type LedgerView = BalanceAccount | 'broker' | null
 
 export interface PartyLedgerReport {
   party: Party
@@ -468,8 +563,8 @@ export interface PaymentsLedgerReport {
   totalPaidPaisa: number
 }
 
-/** Signed amounts by account (+ Dr, − Cr). */
-export type AccountAmounts = Record<AccountType, number>
+/** Signed amounts by account (+ Dr, − Cr). The Other account has no opening (0). */
+export type AccountAmounts = Record<BalanceAccount, number>
 
 export interface OutstandingRow {
   partyId: number
@@ -492,9 +587,14 @@ export interface OutstandingRow {
   investedPaisa: number
   /** paid to a broker (brokerage: an expense, no balance) */
   brokerPaidPaisa: number
-  /** signed balance of each account: supplier, customer, investor (+ Dr receivable, − Cr payable) */
+  /** Other account: Other entries each way, and the payments For: Other */
+  otherTheyOwePaisa: number
+  otherWeOwePaisa: number
+  otherReceivedPaisa: number
+  otherPaidPaisa: number
+  /** signed balance of each account: supplier, customer, investor, other (+ Dr receivable, − Cr payable) */
   balances: AccountAmounts
-  /** all accounts together */
+  /** all accounts together: + Dr the party owes us, − Cr we owe the party */
   balancePaisa: number
 }
 
@@ -522,7 +622,7 @@ export interface PartyActivity {
   purchaseNetMetersCm: number
   saleCount: number
   saleNetMetersCm: number
-  /** trade payments */
+  /** payments under Payments Received / Paid: trade and For: Other */
   receivedCount: number
   /** null = nothing received yet */
   lastReceivedDate: string | null
@@ -682,22 +782,52 @@ export interface ProfitLossReport {
   expensesPaisa: number
   brokeragePaisa: number
   investorProfitPaisa: number
+  /** Other entries in the period: other income (they owe us), other expenses (we owe them) */
+  otherIncomePaisa: number
+  otherExpensesPaisa: number
+  /** fixed assets sold in the period: price less cost (+ gain, − loss), one line per asset */
+  assetSales: AssetSale[]
+  assetGainPaisa: number
+  /** gross profit − expenses − brokerage − investors' profit + other income − other expenses + gain on assets sold */
   netProfitPaisa: number
   /** purchases and sales in the period with no rate yet: their meters count, their value is 0 */
   unratedCount: number
+}
+
+/** A fixed asset sold: what it was sold for, and what it cost. */
+export interface AssetSale {
+  /** the Other entry that sold it */
+  entryId: number
+  date: string
+  description: string
+  /** null: sold for cash or bank, no party */
+  partyName: string | null
+  pricePaisa: number
+  costPaisa: number
 }
 
 export interface BalanceSheetReport {
   asOf: string
   stockPaisa: number
   stock: StockLine[]
-  receivableFromCustomersPaisa: number
-  advancesToSuppliersPaisa: number
-  dueFromInvestorsPaisa: number
+  /** fixed assets held on asOf, at cost */
+  fixedAssetsPaisa: number
+  fixedAssets: FixedAsset[]
+  /**
+   * Each party's accounts (supplier, customer, investor, other) netted into one balance:
+   * the Dr ones are receivable, the Cr ones payable. Other accounts are not in these.
+   */
+  receivablePaisa: number
+  payablePaisa: number
+  /** how many parties each way */
+  receivableCount: number
+  payableCount: number
+  /** the Other accounts (e.g. "Car loan"), each way, and how many */
+  accountsReceivablePaisa: number
+  accountsPayablePaisa: number
+  accountsReceivableCount: number
+  accountsPayableCount: number
   gstRecoverablePaisa: number
-  payableToSuppliersPaisa: number
-  advancesFromCustomersPaisa: number
-  investorFundsPaisa: number
   gstPayablePaisa: number
   totalAssetsPaisa: number
   totalLiabilitiesPaisa: number
@@ -725,7 +855,7 @@ export type CashBookKind = 'all' | 'cash' | 'bank'
 
 export interface CashBookRow {
   date: string
-  source: 'payment' | 'expense'
+  source: 'payment' | 'expense' | 'other'
   id: number
   description: string
   mode: PaymentMode
@@ -784,14 +914,19 @@ export interface DashboardReport {
   /** from the 1st of asOf's month, and from the start of its financial year (1 July), to asOf */
   month: ProfitLossReport
   year: ProfitLossReport
-  /** as on the Balance Sheet */
+  /** as on the Balance Sheet: each party's accounts netted into one balance */
   receivablePaisa: number
   payablePaisa: number
-  investorsPaisa: number
-  /** the five largest each way */
+  receivableCount: number
+  payableCount: number
+  /** as on the Balance Sheet: the Other accounts, each way */
+  accountsReceivablePaisa: number
+  accountsPayablePaisa: number
+  accountsReceivableCount: number
+  accountsPayableCount: number
+  /** the five largest each way, by the party's net balance (Other accounts not included) */
   topReceivable: DashboardParty[]
   topPayable: DashboardParty[]
-  topInvestors: DashboardParty[]
   /** as in the Cash & Bank Book (from the opening in Settings); negative = overdrawn */
   cashPaisa: number
   bankPaisa: number
@@ -919,6 +1054,7 @@ export type SimilarQuery =
   | { kind: 'entry'; entryKind: TradeKind; partyId: number; qualityId: number; metersCm: number; date: string }
   | { kind: 'payment'; direction: PaymentDirection; account: PaymentAccount; partyId: number; amountPaisa: number; date: string }
   | { kind: 'expense'; categoryId: number; amountPaisa: number; date: string }
+  | { kind: 'other'; side: Side; partyId: number | null; amountPaisa: number; date: string }
 
 /** A saved record that looks like the new one. */
 export interface SimilarRecord {

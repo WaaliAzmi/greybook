@@ -10,6 +10,7 @@ interface PartyRow {
   is_customer: number
   is_investor: number
   is_broker: number
+  is_account: number
   phone: string | null
   address: string | null
   ntn_gst: string | null
@@ -102,7 +103,8 @@ const flags = (p: PartyInput): Record<string, number> => ({
   sup: p.types.includes('supplier') ? 1 : 0,
   cus: p.types.includes('customer') ? 1 : 0,
   inv: p.types.includes('investor') ? 1 : 0,
-  bro: p.types.includes('broker') ? 1 : 0
+  bro: p.types.includes('broker') ? 1 : 0,
+  acc: p.types.includes('account') ? 1 : 0
 })
 
 function saveOpenings(db: Database.Database, id: number, openings: Openings): void {
@@ -117,8 +119,8 @@ export function insertParty(db: Database.Database, p: PartyInput): Party {
   return db.transaction(() => {
     const info = db
       .prepare(
-        `INSERT INTO parties (name, is_supplier, is_customer, is_investor, is_broker, phone, address, ntn_gst, is_active)
-         VALUES (@name, @sup, @cus, @inv, @bro, @phone, @address, @ntnGst, @active)`
+        `INSERT INTO parties (name, is_supplier, is_customer, is_investor, is_broker, is_account, phone, address, ntn_gst, is_active)
+         VALUES (@name, @sup, @cus, @inv, @bro, @acc, @phone, @address, @ntnGst, @active)`
       )
       .run({ ...flags(p), name: p.name, phone: p.phone, address: p.address, ntnGst: p.ntnGst, active: p.isActive ? 1 : 0 })
     const id = Number(info.lastInsertRowid)
@@ -130,7 +132,7 @@ export function insertParty(db: Database.Database, p: PartyInput): Party {
 export function updateParty(db: Database.Database, id: number, p: PartyInput): Party {
   return db.transaction(() => {
     db.prepare(
-      `UPDATE parties SET name=@name, is_supplier=@sup, is_customer=@cus, is_investor=@inv, is_broker=@bro, phone=@phone,
+      `UPDATE parties SET name=@name, is_supplier=@sup, is_customer=@cus, is_investor=@inv, is_broker=@bro, is_account=@acc, phone=@phone,
          address=@address, ntn_gst=@ntnGst, is_active=@active, updated_at=datetime('now','localtime') WHERE id=@id`
     ).run({ ...flags(p), id, name: p.name, phone: p.phone, address: p.address, ntnGst: p.ntnGst, active: p.isActive ? 1 : 0 })
     saveOpenings(db, id, p.openings)
@@ -166,9 +168,11 @@ export function partyUsage(db: Database.Database, id: number): PartyUsage {
          EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='investor')
            OR EXISTS(SELECT 1 FROM investor_profits WHERE investor_id=@id)
            OR EXISTS(SELECT 1 FROM purchase_investors WHERE investor_id=@id) AS inv,
-         EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='broker') AS bro`
+         EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='broker') AS bro,
+         EXISTS(SELECT 1 FROM other_entries WHERE party_id=@id)
+           OR EXISTS(SELECT 1 FROM payments WHERE party_id=@id AND account='other') AS oth`
     )
-    .get({ id }) as { sup: number; cus: number; inv: number; bro: number }
+    .get({ id }) as { sup: number; cus: number; inv: number; bro: number; oth: number }
   const usage = { asSupplier: r.sup === 1, asCustomer: r.cus === 1, asInvestor: r.inv === 1, asBroker: r.bro === 1 }
-  return { ...usage, any: usage.asSupplier || usage.asCustomer || usage.asInvestor || usage.asBroker }
+  return { ...usage, any: usage.asSupplier || usage.asCustomer || usage.asInvestor || usage.asBroker || r.oth === 1 }
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { formatBalance, formatRs, sideText } from '@shared/money'
-import { ACCOUNT_TYPES, PARTY_TYPE_LABEL, type AccountType } from '@shared/types'
+import { accountsOf } from '@shared/ledger'
+import { BALANCE_ACCOUNT_LABEL, type BalanceAccount } from '@shared/types'
 import { call } from '../../api'
 import { useLoader } from '../../context'
 import { Calc } from '../../components/Form'
@@ -43,6 +44,30 @@ export function BalanceViewSelect(props: { value: BalanceView; onChange: (v: Bal
   )
 }
 
+/**
+ * "Type: All (all accounts together) / Suppliers / Customers / Investors / (Brokers) / Other account",
+ * as on the Party Ledger list and the Outstanding Summary. All: each party's accounts netted.
+ */
+export function AccountTypeSelect<T extends '' | BalanceAccount | 'broker'>(props: {
+  value: T
+  onChange: (v: T) => void
+  brokers?: boolean
+}): ReactNode {
+  return (
+    <label className="field inline" title="A type shows that account's balance; All shows each party's accounts together (netted)">
+      <span>Type</span>
+      <select value={props.value} onChange={(e) => props.onChange(e.target.value as T)}>
+        <option value="">All (all accounts together)</option>
+        <option value="supplier">Suppliers</option>
+        <option value="customer">Customers</option>
+        <option value="investor">Investors</option>
+        {props.brokers && <option value="broker">Brokers</option>}
+        <option value="other">Other account</option>
+      </select>
+    </label>
+  )
+}
+
 /** Total Dr (owed to us), total Cr (we owe) and the net of the balances shown. */
 export function BalanceCards(props: { balances: number[]; drLabel?: string; crLabel?: string }): ReactNode {
   const dr = props.balances.reduce((n, b) => n + (b > 0 ? b : 0), 0)
@@ -60,7 +85,7 @@ export function BalanceCards(props: { balances: number[]; drLabel?: string; crLa
  * A party's balance at the top of its own page: the account the page is about, then (for a party
  * with more than one type) each other account and all of them together.
  */
-export function PartyBalances(props: { partyId: number; account: AccountType | 'broker'; reloadKey?: unknown }): ReactNode {
+export function PartyBalances(props: { partyId: number; account: BalanceAccount | 'broker'; reloadKey?: unknown }): ReactNode {
   const out = useLoader(() => call('reports.outstanding', { asOf: ALL_DATES }), [props.partyId, props.reloadKey])
   const row = out.data?.rows.find((r) => r.partyId === props.partyId)
   if (!row) return null
@@ -71,17 +96,14 @@ export function PartyBalances(props: { partyId: number; account: AccountType | '
       </div>
     )
   }
-  const accounts = ACCOUNT_TYPES.filter((t) => row.types.includes(t))
+  const accounts = accountsOf(row)
   const others = accounts.filter((t) => t !== props.account)
+  const label = (t: BalanceAccount): string => (t === 'other' ? 'Other account' : `Balance as ${BALANCE_ACCOUNT_LABEL[t].toLowerCase()}`)
   return (
     <div className="summary-strip">
-      <Calc
-        label={others.length ? `Balance as ${PARTY_TYPE_LABEL[props.account].toLowerCase()}` : 'Balance'}
-        value={formatBalance(row.balances[props.account])}
-        strong
-      />
+      <Calc label={others.length ? label(props.account) : 'Balance'} value={formatBalance(row.balances[props.account])} strong />
       {others.map((t) => (
-        <Calc key={t} label={`Balance as ${PARTY_TYPE_LABEL[t].toLowerCase()}`} value={formatBalance(row.balances[t])} />
+        <Calc key={t} label={label(t)} value={formatBalance(row.balances[t])} />
       ))}
       {others.length > 0 && <Calc label="All accounts together" value={formatBalance(row.balancePaisa)} />}
     </div>

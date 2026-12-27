@@ -95,6 +95,7 @@ export function PartiesPage(): ReactNode {
               <option value="customer">Customers</option>
               <option value="investor">Investors</option>
               <option value="broker">Brokers</option>
+              <option value="account">Other accounts</option>
             </select>
           </label>
           <label className="field inline check">
@@ -140,7 +141,8 @@ const TYPE_HINT: Record<PartyType, string> = {
   supplier: 'we buy from them',
   customer: 'we sell to them',
   investor: 'puts money into purchases',
-  broker: 'we pay them brokerage'
+  broker: 'we pay them brokerage',
+  account: 'not a trading party, e.g. a loan'
 }
 
 function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: () => void }): ReactNode {
@@ -166,9 +168,11 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
   const [busy, setBusy] = useState(false)
 
   const broker = types.includes('broker')
+  const account = types.includes('account')
   const toggle = (t: PartyType, on: boolean): void => {
-    // a broker is only a broker: ticking it clears the others, ticking another clears broker
-    if (on) setTypes(t === 'broker' ? ['broker'] : [...types.filter((x) => x !== 'broker'), t])
+    // a broker or an Other account is only that: ticking it clears the others, ticking another clears it
+    const alone = (x: PartyType): boolean => x === 'broker' || x === 'account'
+    if (on) setTypes(alone(t) ? [t] : [...types.filter((x) => !alone(x)), t])
     else setTypes(types.filter((x) => x !== t))
   }
   const accounts = ACCOUNT_TYPES.filter((t) => types.includes(t))
@@ -255,7 +259,13 @@ function PartyForm(props: { party: Party | null; onClose: () => void; onSaved: (
             <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
           </label>
         </div>
-        {broker ? (
+        {account ? (
+          <p className="muted small">
+            An Other account is not a trading party (e.g. &quot;Car loan&quot; or &quot;Director&quot;). Record what it owes
+            or is owed under Other Entries, and money paid or received under Payments, For: Other. It shows on its own lines
+            on the Dashboard and the Balance Sheet.
+          </p>
+        ) : broker ? (
           <p className="muted small">
             A broker is only a broker. Record what you pay them under Brokers; it counts as brokerage (an expense) on the
             Profit &amp; Loss.

@@ -6,6 +6,7 @@ import { TradeListPage } from '../../pages/trade/TradeListPage'
 import { BillsPage } from '../../pages/bills/BillsPage'
 import { BrokersPage, PaymentsPage } from '../../pages/payments/PaymentsPage'
 import { ExpensesPage } from '../../pages/expenses/ExpensesPage'
+import { OtherEntriesPage } from '../../pages/others/OtherEntriesPage'
 import { PartiesPage } from '../../pages/parties/PartiesPage'
 import { InvestorsPage } from '../../pages/investors/InvestorsPage'
 import { QualitiesPage } from '../../pages/qualities/QualitiesPage'
@@ -49,6 +50,7 @@ export function AppRoutes({ children, settingsData }: { children?: ReactNode; se
       <Route path="/investors" element={<InvestorsPage />} />
       <Route path="/brokers" element={<BrokersPage />} />
       <Route path="/expenses" element={<ExpensesPage />} />
+      <Route path="/other-entries" element={<OtherEntriesPage />} />
       <Route path="/qualities" element={<QualitiesPage />} />
       {admin && <Route path="/dashboard" element={<DashboardPage />} />}
       <Route path="/reports/ledger" element={<PartyLedgerPage />} />

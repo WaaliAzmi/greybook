@@ -4,7 +4,9 @@ import { averageDays } from '@shared/statements'
 import {
   buildLedger,
   openingOf,
+  otherDebitCredit,
   outstandingRow,
+  paymentAccountOf,
   paymentDebitCredit,
   tradeDebitCredit,
   type LedgerTxn,
@@ -34,6 +36,7 @@ import { listEntriesByLot, listEntriesForParty } from '../db/repos/entries'
 import { listPayments, listPaymentsByLot, receivedFor as receivedForRows } from '../db/repos/payments'
 import { investmentsOf } from '../db/repos/investments'
 import { listProfits } from '../db/repos/profits'
+import { listOthers } from '../db/repos/others'
 
 const BEGINNING = '0000-01-01'
 const END = '9999-12-31'
@@ -60,10 +63,7 @@ export function paymentInfo(p: { mode: string; reference: string | null; account
 
 /** Does this payment belong to the ledger's account? */
 function paymentInView(p: Payment, view: LedgerView): boolean {
-  if (view === null) return true
-  if (view === 'supplier') return p.account === 'trade' && p.direction === 'paid'
-  if (view === 'customer') return p.account === 'trade' && p.direction === 'received'
-  return p.account === view
+  return view === null || paymentAccountOf(p) === view
 }
 
 /**
@@ -83,7 +83,7 @@ export function partyLedger(
   const to = toDate ?? END
   const party = getParty(db, partyId)
   if (!party) throw new AppError('Party not found.')
-  if (view && !party.types.includes(view)) throw new AppError(`${party.name} is not set up as a ${view}.`)
+  if (view && view !== 'other' && !party.types.includes(view)) throw new AppError(`${party.name} is not set up as a ${view}.`)
   let qualityName: string | null = null
   if (qualityId) {
     const q = getQuality(db, qualityId)
@@ -100,6 +100,7 @@ export function partyLedger(
     ? []
     : listPayments(db, { partyId, from: BEGINNING, to }).filter((p) => paymentInView(p, view))
   const profits = qualityId || !(view === null || view === 'investor') ? [] : listProfits(db, partyId, BEGINNING, to)
+  const otherEntries = qualityId || !(view === null || view === 'other') ? [] : listOthers(db, { partyId, to })
 
   const txns: LedgerTxn[] = [
     ...trades.map(
@@ -138,6 +139,17 @@ export function partyLedger(
         ...paymentDebitCredit(p.direction, p.amountPaisa)
       })
     ),
+    ...otherEntries.map(
+      (o): LedgerTxn => ({
+        ...emptyTxn,
+        source: 'other',
+        id: o.id,
+        date: o.date,
+        type: 'Other entry',
+        paymentInfo: otherInfo(o),
+        ...otherDebitCredit(o.side, o.amountPaisa)
+      })
+    ),
     ...profits.map(
       (x): LedgerTxn => ({
         ...emptyTxn,
@@ -156,7 +168,7 @@ export function partyLedger(
     ? 0
     : (view === null
         ? openingOf(party.openings, 'supplier') + openingOf(party.openings, 'customer') + openingOf(party.openings, 'investor')
-        : view === 'broker'
+        : view === 'broker' || view === 'other'
           ? 0
           : openingOf(party.openings, view)) + before.reduce((n, t) => n + t.debitPaisa - t.creditPaisa, 0)
   const ledger = buildLedger(
@@ -164,6 +176,12 @@ export function partyLedger(
     txns.filter((t) => t.date >= from)
   )
   return { party, account: view, from: fromDate ?? null, to: toDate ?? null, qualityName, ...ledger }
+}
+
+/** "Fixed asset bought: Tucson car", "Other income: commission" */
+export function otherInfo(o: { kind: string; side: string; description: string; asset: { description: string } | null }): string {
+  if (o.kind === 'asset') return o.side === 'Cr' ? `Fixed asset bought: ${o.description}` : `Fixed asset sold: ${o.asset?.description ?? o.description}${o.asset && o.description !== o.asset.description ? ` · ${o.description}` : ''}`
+  return `${o.side === 'Dr' ? 'Other income' : 'Other expense'}: ${o.description}`
 }
 
 const emptyTxn: Omit<LedgerTxn, 'source' | 'id' | 'date' | 'type' | 'debitPaisa' | 'creditPaisa'> = {
@@ -229,10 +247,21 @@ export function partyTotals(db: Database.Database, asOf: string): PartyTotals[] 
              SUM(CASE WHEN account='trade' AND direction='paid' THEN amount_paisa ELSE 0 END) AS paid,
              SUM(CASE WHEN account='investor' AND direction='received' THEN amount_paisa ELSE 0 END) AS inv_received,
              SUM(CASE WHEN account='investor' AND direction='paid' THEN amount_paisa ELSE 0 END) AS inv_paid,
-             SUM(CASE WHEN account='broker' THEN amount_paisa ELSE 0 END) AS broker_paid
+             SUM(CASE WHEN account='broker' THEN amount_paisa ELSE 0 END) AS broker_paid,
+             SUM(CASE WHEN account='other' AND direction='received' THEN amount_paisa ELSE 0 END) AS oth_received,
+             SUM(CASE WHEN account='other' AND direction='paid' THEN amount_paisa ELSE 0 END) AS oth_paid
            FROM payments WHERE date <= @asOf GROUP BY party_id`
         )
-        .all({ asOf }) as { party_id: number; received: number; paid: number; inv_received: number; inv_paid: number; broker_paid: number }[]
+        .all({ asOf }) as {
+        party_id: number
+        received: number
+        paid: number
+        inv_received: number
+        inv_paid: number
+        broker_paid: number
+        oth_received: number
+        oth_paid: number
+      }[]
     ).map((r) => [r.party_id, r])
   )
   const profit = new Map(
@@ -241,6 +270,17 @@ export function partyTotals(db: Database.Database, asOf: string): PartyTotals[] 
         .prepare('SELECT investor_id, SUM(amount_paisa) AS amount FROM investor_profits WHERE date <= @asOf GROUP BY investor_id')
         .all({ asOf }) as { investor_id: number; amount: number }[]
     ).map((r) => [r.investor_id, r.amount])
+  )
+  const other = new Map(
+    (
+      db
+        .prepare(
+          `SELECT party_id, SUM(CASE WHEN side='Dr' THEN amount_paisa ELSE 0 END) AS dr,
+             SUM(CASE WHEN side='Cr' THEN amount_paisa ELSE 0 END) AS cr
+           FROM other_entries WHERE date <= @asOf AND party_id IS NOT NULL GROUP BY party_id`
+        )
+        .all({ asOf }) as { party_id: number; dr: number; cr: number }[]
+    ).map((r) => [r.party_id, r])
   )
   // each share is rounded on its own purchase, as on the investor statement
   const invested = new Map<number, number>()
@@ -269,7 +309,11 @@ export function partyTotals(db: Database.Database, asOf: string): PartyTotals[] 
       investorPaidPaisa: y?.inv_paid ?? 0,
       profitOwedPaisa: profit.get(p.id) ?? 0,
       investedPaisa: invested.get(p.id) ?? 0,
-      brokerPaidPaisa: y?.broker_paid ?? 0
+      brokerPaidPaisa: y?.broker_paid ?? 0,
+      otherTheyOwePaisa: other.get(p.id)?.dr ?? 0,
+      otherWeOwePaisa: other.get(p.id)?.cr ?? 0,
+      otherReceivedPaisa: y?.oth_received ?? 0,
+      otherPaidPaisa: y?.oth_paid ?? 0
     }
   })
 }
@@ -316,10 +360,10 @@ export function partyActivity(db: Database.Database): PartyActivity[] {
          FROM trade_entries GROUP BY party_id
          UNION ALL
          SELECT party_id, 0, 0, 0, 0,
-           SUM(CASE WHEN account='trade' AND direction='received' THEN 1 ELSE 0 END),
-           MAX(CASE WHEN account='trade' AND direction='received' THEN date END),
-           SUM(CASE WHEN account='trade' AND direction='paid' THEN 1 ELSE 0 END),
-           MAX(CASE WHEN account='trade' AND direction='paid' THEN date END),
+           SUM(CASE WHEN account IN ('trade','other') AND direction='received' THEN 1 ELSE 0 END),
+           MAX(CASE WHEN account IN ('trade','other') AND direction='received' THEN date END),
+           SUM(CASE WHEN account IN ('trade','other') AND direction='paid' THEN 1 ELSE 0 END),
+           MAX(CASE WHEN account IN ('trade','other') AND direction='paid' THEN date END),
            SUM(CASE WHEN account='investor' THEN 1 ELSE 0 END), 0, 0,
            SUM(CASE WHEN account='broker' THEN 1 ELSE 0 END),
            MAX(CASE WHEN account='broker' THEN date END),

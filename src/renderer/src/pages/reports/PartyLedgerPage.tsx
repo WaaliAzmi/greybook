@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { PARTY_TYPE_LABEL, PARTY_TYPES, partyTypesText, type LedgerView as Account, type OutstandingRow, type PartyType } from '@shared/types'
+import { accountsOf, hasOtherAccount } from '@shared/ledger'
+import { BALANCE_ACCOUNT_LABEL, partyTypesText, type LedgerView as Account, type OutstandingRow } from '@shared/types'
 import { call } from '../../api'
 import { useLoader } from '../../context'
 import { DateRange } from '../../components/inputs'
@@ -10,6 +11,7 @@ import type { DataColumn } from '../../components/DataTable'
 import { partyLedgerDoc } from './docs'
 import { ALL_DATES } from './partyRows'
 import { PickList } from './PickList'
+import { AccountTypeSelect } from './BalanceView'
 import { ReportPage } from './ReportPage'
 
 type PartyRow = OutstandingRow & { id: number }
@@ -30,12 +32,20 @@ function amounts(r: PartyRow, account: Account): { opening: number; debit: numbe
       }
     case 'broker':
       return { opening: 0, debit: r.brokerPaidPaisa, credit: 0, balance: 0 }
+    case 'other':
+      return {
+        opening: 0,
+        debit: r.otherTheyOwePaisa + r.otherPaidPaisa,
+        credit: r.otherWeOwePaisa + r.otherReceivedPaisa,
+        balance: r.balances.other
+      }
     default:
-      // Debit: sold to them, or paid to them. Credit: bought from them, received from them, or profit owed to them.
+      // Debit: sold to them, paid to them, or they owe us (Other entry).
+      // Credit: bought from them, received from them, profit owed to them, or we owe them (Other entry).
       return {
         opening: r.openingPaisa,
-        debit: r.salesPaisa + r.paidPaisa + r.investorPaidPaisa + r.brokerPaidPaisa,
-        credit: r.purchasesPaisa + r.receivedPaisa + r.investorReceivedPaisa + r.profitOwedPaisa,
+        debit: r.salesPaisa + r.paidPaisa + r.investorPaidPaisa + r.brokerPaidPaisa + r.otherTheyOwePaisa + r.otherPaidPaisa,
+        credit: r.purchasesPaisa + r.receivedPaisa + r.investorReceivedPaisa + r.profitOwedPaisa + r.otherWeOwePaisa + r.otherReceivedPaisa,
         balance: r.balancePaisa
       }
   }
@@ -66,7 +76,7 @@ export function PartyLedgerPage(): ReactNode {
 
 function PartyList(props: { onOpen: (r: PartyRow, account: Account) => void }): ReactNode {
   // a type picked: those parties, with that account's figures; All: every party, all accounts together
-  const [type, setType] = useState<'' | PartyType>('')
+  const [type, setType] = useState<'' | Exclude<Account, null>>('')
   const account: Account = type || null
   const list = useLoader(
     async () => (await call('reports.outstanding', { asOf: ALL_DATES })).rows.map((r): PartyRow => ({ ...r, id: r.partyId })),
@@ -85,20 +95,8 @@ function PartyList(props: { onOpen: (r: PartyRow, account: Account) => void }): 
       onOpen={(r) => props.onOpen(r, account)}
       searchPlaceholder="Name or phone"
       emptyText="No parties yet"
-      keep={type ? (r) => r.types.includes(type) : undefined}
-      extra={
-        <label className="field inline" title="A type shows that account's balance; All shows each party's accounts together">
-          <span>Type</span>
-          <select value={type} onChange={(e) => setType(e.target.value as '' | PartyType)}>
-            <option value="">All (all accounts together)</option>
-            {PARTY_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {PARTY_TYPE_LABEL[t]}s
-              </option>
-            ))}
-          </select>
-        </label>
-      }
+      keep={type ? (r) => (type === 'other' ? hasOtherAccount(r) || r.balances.other !== 0 : r.types.includes(type)) : undefined}
+      extra={<AccountTypeSelect value={type} onChange={setType} brokers />}
       totals={(rows) => ({
         0: `Total (${rows.length})`,
         4: sum(rows, 'debit'),
@@ -112,9 +110,10 @@ function PartyList(props: { onOpen: (r: PartyRow, account: Account) => void }): 
 function LedgerView(props: { party: PartyRow; account: Account; onBack: () => void }): ReactNode {
   const filters = useFilters({ from: '', to: '', qualityId: null as number | null })
   const { from, to, qualityId } = filters.applied
-  const types = props.party.types
+  // the party's accounts: those of its types, Other when it has Other entries or payments, and Broker
+  const accounts: Exclude<Account, null>[] = [...accountsOf(props.party), ...(props.party.types.includes('broker') ? ['broker' as const] : [])]
   // one account (as picked on the list, or the party's only one), or all of them together
-  const [account, setAccount] = useState<Account>(props.account ?? (types.length === 1 ? types[0]! : null))
+  const [account, setAccount] = useState<Account>(props.account ?? (accounts.length === 1 ? accounts[0]! : null))
   const qualities = useLoader(() => call('qualities.list', { includeInactive: true }), [])
 
   return (
@@ -137,14 +136,14 @@ function LedgerView(props: { party: PartyRow; account: Account; onBack: () => vo
       }
       filters={
         <>
-        {types.length > 1 && (
+        {accounts.length > 1 && (
           <label className="field inline">
             <span>Account</span>
             <select value={account ?? ''} onChange={(e) => setAccount((e.target.value || null) as Account)}>
               <option value="">All accounts together</option>
-              {types.map((t) => (
+              {accounts.map((t) => (
                 <option key={t} value={t}>
-                  As {PARTY_TYPE_LABEL[t].toLowerCase()}
+                  {t === 'other' ? 'Other account' : t === 'broker' ? 'As broker' : `As ${BALANCE_ACCOUNT_LABEL[t].toLowerCase()}`}
                 </option>
               ))}
             </select>

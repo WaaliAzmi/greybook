@@ -14,6 +14,7 @@ import { TradeEntryForm } from '../trade/TradeEntryForm'
 import { PaymentForm } from '../payments/PaymentsPage'
 import { ExpenseForm } from '../expenses/ExpensesPage'
 import { InvestorPaymentForm, ProfitForm } from '../investors/InvestorPayments'
+import { OtherEntryForm } from '../others/OtherEntriesPage'
 
 /** What a form needs besides the record: the lists to pick from. */
 type Loaded =
@@ -22,6 +23,7 @@ type Loaded =
   | { kind: 'investorPayment'; rec: Extract<EditableRecord, { kind: 'payment' }>; investor: Party; receivedFor: ReceivedForRow[] }
   | { kind: 'profit'; rec: Extract<EditableRecord, { kind: 'profit' }>; investor: Party; receivedFor: ReceivedForRow[] }
   | { kind: 'expense'; rec: Extract<EditableRecord, { kind: 'expense' }>; categories: ExpenseCategory[] }
+  | { kind: 'other'; rec: Extract<EditableRecord, { kind: 'other' }>; parties: Party[] }
 
 /** Active ones, plus the one the record already uses (so an old record still shows it). */
 const usable = <T extends { id: number; isActive: boolean }>(list: T[], used: (x: T) => boolean): T[] =>
@@ -61,7 +63,7 @@ async function load(target: RecordRef): Promise<Loaded> {
     case 'payment': {
       const p = rec.payment
       if (p.account === 'investor') return { kind: 'investorPayment', rec, ...(await investorOf(p.partyId)) }
-      const usage = p.account === 'broker' ? 'broker' : p.direction === 'received' ? 'customer' : 'supplier'
+      const usage = p.account === 'broker' ? 'broker' : p.account === 'other' ? undefined : p.direction === 'received' ? 'customer' : 'supplier'
       const parties = await call('parties.list', { usage, includeInactive: true })
       return { kind: 'payment', rec, parties: usable(parties, (x) => x.id === p.partyId) }
     }
@@ -70,6 +72,10 @@ async function load(target: RecordRef): Promise<Loaded> {
     case 'expense': {
       const categories = await call('expenseCategories.list', { includeInactive: true })
       return { kind: 'expense', rec, categories: usable(categories, (c) => c.id === rec.expense.categoryId) }
+    }
+    case 'other': {
+      const parties = await call('parties.list', { includeInactive: true })
+      return { kind: 'other', rec, parties: usable(parties, (x) => x.id === rec.other.partyId) }
     }
   }
 }
@@ -150,5 +156,7 @@ export function EditRecord(props: { target: RecordRef; onClose: () => void; onSa
           onSaved={saved}
         />
       )
+    case 'other':
+      return <OtherEntryForm entry={data.rec.other} parties={data.parties} onClose={close} onSaved={saved} />
   }
 }

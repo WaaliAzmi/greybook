@@ -5,17 +5,22 @@
  */
 import { calculateTrade } from './calc'
 import { formatDate } from './dates'
-import { buildLedger, paymentDebitCredit, tradeDebitCredit, type LedgerTxn } from './ledger'
+import { accountsOf, buildLedger, otherDebitCredit, paymentAccountOf, paymentDebitCredit, tradeDebitCredit, type LedgerTxn } from './ledger'
 import { formatMeters, formatRs } from './money'
 import type { StockValuation } from './statements'
 import {
-  PARTY_TYPE_LABEL,
+  BALANCE_ACCOUNT_LABEL,
+  PAYMENT_MODE_LABEL,
+  type BalanceAccount,
   type BalanceSheetReport,
   type BookCheck,
   type BookCheckItem,
   type BookCheckReport,
+  type OtherKind,
   type OutstandingRow,
   type PaymentAccount,
+  type PaymentMode,
+  type Side,
   type PaymentDirection,
   type ProfitLossReport,
   type TradeKind,
@@ -61,6 +66,20 @@ export interface CheckExpense {
   amountPaisa: number
 }
 
+/** An Other entry (an amount that is not for cloth); no party = paid or received at once. */
+export interface CheckOther {
+  id: number
+  date: string
+  partyId: number | null
+  partyName: string | null
+  mode: PaymentMode | null
+  side: Side
+  kind: OtherKind
+  assetEntryId: number | null
+  amountPaisa: number
+  description: string
+}
+
 /** Profit owed to an investor. */
 export interface CheckProfit {
   id: number
@@ -76,6 +95,7 @@ export interface BookCheckInput {
   payments: CheckPayment[]
   expenses: CheckExpense[]
   profits: CheckProfit[]
+  others: CheckOther[]
   /** every party's balances as of asOf, as the Outstanding Summary and the statements total them */
   parties: OutstandingRow[]
   trialBalance: TrialBalanceReport
@@ -110,6 +130,14 @@ export function expenseText(x: Pick<CheckExpense, 'date' | 'category' | 'amountP
   return `Expense · ${formatDate(x.date)} · ${x.category} · ${formatRs(x.amountPaisa)}`
 }
 
+/** "Other entry · 19 Nov 2026 · We owe Demo Traders · Tucson car · Rs 6,200,000.00" ("Paid (cash)" with no party) */
+export function otherText(o: Pick<CheckOther, 'date' | 'side' | 'partyName' | 'mode' | 'description' | 'amountPaisa'>): string {
+  const how = o.mode ? ` (${PAYMENT_MODE_LABEL[o.mode].toLowerCase()})` : ''
+  const who =
+    o.partyName === null ? `${o.side === 'Dr' ? 'Received' : 'Paid'}${how}` : o.side === 'Dr' ? `${o.partyName} owes us` : `We owe ${o.partyName}`
+  return `Other entry · ${formatDate(o.date)} · ${who} · ${o.description} · ${formatRs(o.amountPaisa)}`
+}
+
 /** Records with the same key, in groups of two or more (oldest first). */
 function groupsOf<T extends { id: number }>(rows: T[], key: (r: T) => string): T[][] {
   const by = new Map<string, T[]>()
@@ -127,11 +155,14 @@ export const paymentKey = (p: Pick<CheckPayment, 'direction' | 'account' | 'part
   `${p.direction}|${p.account}|${p.partyId}|${p.amountPaisa}|${p.date}`
 export const expenseKey = (x: Pick<CheckExpense, 'categoryId' | 'amountPaisa' | 'date'>): string =>
   `${x.categoryId}|${x.amountPaisa}|${x.date}`
+/** Other entries: same side, party (or none), amount and date. */
+export const otherKey = (o: Pick<CheckOther, 'side' | 'partyId' | 'amountPaisa' | 'date'>): string =>
+  `${o.side}|${o.partyId ?? '-'}|${o.amountPaisa}|${o.date}`
 
 function doublesCheck(i: BookCheckInput): BookCheck {
   const items: BookCheckItem[] = []
   let group = 0
-  const add = <T extends { id: number }>(groups: T[][], text: (r: T) => string, kind: 'entry' | 'payment' | 'expense'): void => {
+  const add = <T extends { id: number }>(groups: T[][], text: (r: T) => string, kind: 'entry' | 'payment' | 'expense' | 'other'): void => {
     for (const g of groups) {
       group++
       for (const r of g) items.push({ group, text: text(r), ref: { kind, id: r.id } })
@@ -140,13 +171,14 @@ function doublesCheck(i: BookCheckInput): BookCheck {
   add(groupsOf(i.entries, entryKey), entryText, 'entry')
   add(groupsOf(i.payments, paymentKey), paymentText, 'payment')
   add(groupsOf(i.expenses, expenseKey), expenseText, 'expense')
+  add(groupsOf(i.others, otherKey), otherText, 'other')
   return {
     key: 'doubles',
     title: 'Possible double entries',
     ok: group === 0,
     summary:
       group === 0
-        ? `No two records look the same (${i.entries.length} purchases and sales, ${i.payments.length} payments, ${i.expenses.length} expenses).`
+        ? `No two records look the same (${i.entries.length} purchases and sales, ${i.payments.length} payments, ${i.expenses.length} expenses, ${i.others.length} Other entries).`
         : `${group} ${group === 1 ? 'set' : 'sets'} of records look the same. Open each one (double-click) and delete the extra copy, or leave both if they are real.`,
     items,
     notes: []
@@ -178,12 +210,13 @@ function amountsCheck(i: BookCheckInput): BookCheck {
   }
 }
 
-type Account = 'supplier' | 'customer' | 'investor'
-const ACCOUNTS: Account[] = ['supplier', 'customer', 'investor']
+type Account = BalanceAccount
 
 /** One party account's balance as the Outstanding Summary has it, and as its ledger closes. */
 interface CheckBalance {
   partyName: string
+  /** an Other account (not a trading party): on its own lines on the Balance Sheet */
+  isAccount: boolean
   account: Account
   summaryPaisa: number
   ledgerPaisa: number
@@ -216,29 +249,31 @@ function ledgerBalances(i: BookCheckInput): CheckBalance[] {
   const entries = upTo(i.entries)
   const payments = upTo(i.payments)
   const profits = upTo(i.profits)
+  const others = upTo(i.others)
   const out: CheckBalance[] = []
   for (const row of i.parties) {
-    for (const account of ACCOUNTS) {
-      // an account the party is set up for, or one with a balance left from before (it counts on the Balance Sheet)
-      if (!row.types.includes(account) && row.balances[account] === 0) continue
+    const shown = accountsOf(row)
+    for (const account of ['supplier', 'customer', 'investor', 'other'] as const) {
+      // an account the party shows, or one with a balance left from before (it counts on the Balance Sheet)
+      if (!shown.includes(account) && row.balances[account] === 0) continue
       const kind: TradeKind | null = account === 'supplier' ? 'purchase' : account === 'customer' ? 'sale' : null
       const txns: LedgerTxn[] = [
         ...entries
           .filter((e) => e.partyId === row.partyId && e.kind === kind)
           .map((e): LedgerTxn => ({ ...blankTxn, source: 'trade', id: e.id, date: e.date, type: e.kind === 'sale' ? 'Sale' : 'Purchase', ...tradeDebitCredit(e.kind, e.amountIncGstPaisa) })),
         ...payments
-          .filter(
-            (p) =>
-              p.partyId === row.partyId &&
-              (account === 'investor' ? p.account === 'investor' : p.account === 'trade' && p.direction === (account === 'supplier' ? 'paid' : 'received'))
-          )
+          .filter((p) => p.partyId === row.partyId && paymentAccountOf(p) === account)
           .map((p): LedgerTxn => ({ ...blankTxn, source: 'payment', id: p.id, date: p.date, type: 'Payment', ...paymentDebitCredit(p.direction, p.amountPaisa) })),
         ...(account === 'investor' ? profits.filter((x) => x.investorId === row.partyId) : []).map(
           (x): LedgerTxn => ({ ...blankTxn, source: 'profit', id: x.id, date: x.date, type: 'Profit owed', debitPaisa: 0, creditPaisa: x.amountPaisa })
+        ),
+        ...(account === 'other' ? others.filter((o) => o.partyId === row.partyId) : []).map(
+          (o): LedgerTxn => ({ ...blankTxn, source: 'other', id: o.id, date: o.date, type: 'Other entry', ...otherDebitCredit(o.side, o.amountPaisa) })
         )
       ]
       out.push({
         partyName: row.name,
+        isAccount: row.types.includes('account'),
         account,
         summaryPaisa: row.balances[account],
         ledgerPaisa: buildLedger(row.openings[account], txns).closingPaisa
@@ -252,7 +287,7 @@ function balancesCheck(i: BookCheckInput, balances: CheckBalance[]): BookCheck {
   const items = balances
     .filter((b) => b.summaryPaisa !== b.ledgerPaisa)
     .map((b) => ({
-      text: `${b.partyName} (${PARTY_TYPE_LABEL[b.account]}): Outstanding Summary ${formatRs(b.summaryPaisa)}, ledger ${formatRs(b.ledgerPaisa)}`
+      text: `${b.partyName} (${BALANCE_ACCOUNT_LABEL[b.account]}): Outstanding Summary ${formatRs(b.summaryPaisa)}, ledger ${formatRs(b.ledgerPaisa)}`
     }))
   return {
     key: 'balances',
@@ -301,33 +336,48 @@ function statementsCheck(i: BookCheckInput, balances: CheckBalance[]): BookCheck
     pl.openingStockPaisa + pl.purchasesPaisa - pl.closingStockPaisa + pl.beyondStockPaisa
   )
   same('Profit & Loss: gross profit', pl.grossProfitPaisa, pl.salesPaisa - pl.costOfSalesPaisa)
+  // Other entries: other income / expenses, fixed assets sold (price − cost) and held (at cost)
+  const others = upTo(i.others)
+  const byId = new Map(i.others.map((o) => [o.id, o]))
+  const sales_ = others.filter((o) => o.kind === 'asset' && o.side === 'Dr')
+  same('Profit & Loss: other income', pl.otherIncomePaisa, sum(others.filter((o) => o.kind === 'other' && o.side === 'Dr'), (o) => o.amountPaisa))
+  same('Profit & Loss: other expenses', pl.otherExpensesPaisa, sum(others.filter((o) => o.kind === 'other' && o.side === 'Cr'), (o) => o.amountPaisa))
+  same(
+    'Profit & Loss: gain (loss) on assets sold',
+    pl.assetGainPaisa,
+    sum(sales_, (o) => o.amountPaisa - (o.assetEntryId ? (byId.get(o.assetEntryId)?.amountPaisa ?? 0) : 0))
+  )
   same(
     'Profit & Loss: net profit',
     pl.netProfitPaisa,
-    pl.grossProfitPaisa - pl.expensesPaisa - pl.brokeragePaisa - pl.investorProfitPaisa
+    pl.grossProfitPaisa - pl.expensesPaisa - pl.brokeragePaisa - pl.investorProfitPaisa + pl.otherIncomePaisa - pl.otherExpensesPaisa + pl.assetGainPaisa
   )
   same('Balance Sheet stock and Profit & Loss closing stock', bs.stockPaisa, pl.closingStockPaisa)
+  const soldIds = new Set(sales_.map((o) => o.assetEntryId))
+  same(
+    'Balance Sheet: fixed assets (at cost)',
+    bs.fixedAssetsPaisa,
+    sum(others.filter((o) => o.kind === 'asset' && o.side === 'Cr' && !soldIds.has(o.id)), (o) => o.amountPaisa)
+  )
 
-  // the Balance Sheet's party figures, from each party's own ledger
-  const of = (account: Account): number[] => balances.filter((b) => b.account === account).map((b) => b.ledgerPaisa)
-  same('Balance Sheet: receivable from customers', bs.receivableFromCustomersPaisa, sum(of('customer'), dr))
-  same('Balance Sheet: advances from customers', bs.advancesFromCustomersPaisa, sum(of('customer'), cr))
-  same('Balance Sheet: payable to suppliers', bs.payableToSuppliersPaisa, sum(of('supplier'), cr))
-  same('Balance Sheet: advances to suppliers', bs.advancesToSuppliersPaisa, sum(of('supplier'), dr))
-  same('Balance Sheet: investors (due from them)', bs.dueFromInvestorsPaisa, sum(of('investor'), dr))
-  same('Balance Sheet: investors (funds)', bs.investorFundsPaisa, sum(of('investor'), cr))
+  // the Balance Sheet's party figures, from each party's own ledgers netted into one balance
+  const netOf = (accounts: boolean): number[] => {
+    const net = new Map<string, number>()
+    for (const b of balances.filter((x) => x.isAccount === accounts)) net.set(b.partyName, (net.get(b.partyName) ?? 0) + b.ledgerPaisa)
+    return [...net.values()]
+  }
+  same('Balance Sheet: receivable from parties', bs.receivablePaisa, sum(netOf(false), dr))
+  same('Balance Sheet: payable to parties', bs.payablePaisa, sum(netOf(false), cr))
+  same('Balance Sheet: receivable from Other accounts', bs.accountsReceivablePaisa, sum(netOf(true), dr))
+  same('Balance Sheet: payable to Other accounts', bs.accountsPayablePaisa, sum(netOf(true), cr))
   const netGst = sum(sales, (e) => e.gstAmountPaisa) - sum(purchases, (e) => e.gstAmountPaisa)
   same('Balance Sheet: GST payable less recoverable', bs.gstPayablePaisa - bs.gstRecoverablePaisa, netGst)
   same(
     'Balance Sheet: total assets',
     bs.totalAssetsPaisa,
-    bs.stockPaisa + bs.receivableFromCustomersPaisa + bs.advancesToSuppliersPaisa + bs.dueFromInvestorsPaisa + bs.gstRecoverablePaisa
+    bs.stockPaisa + bs.fixedAssetsPaisa + bs.receivablePaisa + bs.accountsReceivablePaisa + bs.gstRecoverablePaisa
   )
-  same(
-    'Balance Sheet: total liabilities',
-    bs.totalLiabilitiesPaisa,
-    bs.payableToSuppliersPaisa + bs.advancesFromCustomersPaisa + bs.investorFundsPaisa + bs.gstPayablePaisa
-  )
+  same('Balance Sheet: total liabilities', bs.totalLiabilitiesPaisa, bs.payablePaisa + bs.accountsPayablePaisa + bs.gstPayablePaisa)
   return {
     key: 'statements',
     title: 'Statements tie out',

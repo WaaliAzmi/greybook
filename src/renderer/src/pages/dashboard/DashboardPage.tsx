@@ -81,6 +81,7 @@ function ProfitSection({ d }: { d: DashboardReport }): ReactNode {
 
 function ProfitCard({ title, pl }: { title: string; pl: ProfitLossReport }): ReactNode {
   const expenses = pl.expensesPaisa + pl.brokeragePaisa + pl.investorProfitPaisa
+  const other = pl.otherIncomePaisa - pl.otherExpensesPaisa + pl.assetGainPaisa
   const net = pl.netProfitPaisa
   return (
     <div className="card dash-card">
@@ -108,6 +109,12 @@ function ProfitCard({ title, pl }: { title: string; pl: ProfitLossReport }): Rea
             <td title="Expenses, brokerage and investors' profit">Expenses, brokerage &amp; investors&apos; profit</td>
             <td className="num">{formatAmount(-expenses)}</td>
           </tr>
+          {(pl.otherIncomePaisa !== 0 || pl.otherExpensesPaisa !== 0 || pl.assetSales.length > 0) && (
+            <tr>
+              <td title="Other income less other expenses, and the gain or loss on assets sold">Other income &amp; assets sold</td>
+              <td className="num">{formatAmount(other)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
       <div className={`dash-net ${net < 0 ? 'loss' : 'profit'}`}>
@@ -130,15 +137,44 @@ function Tile(props: { label: string; value: string; note?: string; tone?: 'in' 
   )
 }
 
+const partiesText = (n: number): string => `${n} ${n === 1 ? 'party' : 'parties'}`
+const accountsText = (n: number): string => `${n} ${n === 1 ? 'account' : 'accounts'}`
+
 function BalanceSection({ d }: { d: DashboardReport }): ReactNode {
   const gst = d.gstNetPaisa
+  const net = d.receivablePaisa - d.payablePaisa
+  const accNet = d.accountsReceivablePaisa - d.accountsPayablePaisa
+  const anyAccounts = d.accountsReceivablePaisa !== 0 || d.accountsPayablePaisa !== 0
   return (
     <section className="dash-section">
       <SectionHead title="Balances" link="Outstanding Summary" to="/reports/outstanding" />
+      <p className="muted small">Each party's accounts (supplier, customer, investor and Other) are netted into one balance.</p>
       <div className="dash-grid cols-3">
-        <Tile label="Customers owe us" value={formatRs(d.receivablePaisa)} tone="in" />
-        <Tile label="We owe suppliers" value={formatRs(d.payablePaisa)} tone="out" />
-        <Tile label="We owe investors" value={formatRs(d.investorsPaisa)} note="Capital and profit owed" tone="out" />
+        <Tile label="Parties owe us" value={formatRs(d.receivablePaisa)} note={partiesText(d.receivableCount)} tone="in" />
+        <Tile label="We owe parties" value={formatRs(d.payablePaisa)} note={partiesText(d.payableCount)} tone="out" />
+        <Tile
+          label={net >= 0 ? 'Owed to us, net' : 'We owe, net'}
+          value={formatRs(Math.abs(net))}
+          note="Parties owe us less we owe parties"
+          tone={net > 0 ? 'in' : net < 0 ? 'out' : undefined}
+        />
+        {anyAccounts && (
+          <>
+            <Tile
+              label="Other accounts owe us"
+              value={formatRs(d.accountsReceivablePaisa)}
+              note={accountsText(d.accountsReceivableCount)}
+              tone="in"
+            />
+            <Tile label="We owe Other accounts" value={formatRs(d.accountsPayablePaisa)} note={accountsText(d.accountsPayableCount)} tone="out" />
+            <Tile
+              label={accNet >= 0 ? 'Other accounts owe us, net' : 'We owe Other accounts, net'}
+              value={formatRs(Math.abs(accNet))}
+              note="Other accounts (e.g. a loan) are not trading parties"
+              tone={accNet > 0 ? 'in' : accNet < 0 ? 'out' : undefined}
+            />
+          </>
+        )}
         <Tile
           label="Cash in hand"
           value={formatRs(d.cashPaisa)}
@@ -153,17 +189,15 @@ function BalanceSection({ d }: { d: DashboardReport }): ReactNode {
           tone={gst > 0 ? 'out' : gst < 0 ? 'in' : undefined}
         />
       </div>
-      <div className="dash-grid cols-3">
-        <TopList title="Customers who owe us most" rows={d.topReceivable} empty="No customer owes us anything." />
-        <TopList title="Suppliers we owe most" rows={d.topPayable} empty="We owe no supplier anything." />
-        <TopList title="Investors we owe most" rows={d.topInvestors} empty="We owe no investor anything." investors />
+      <div className="dash-grid cols-2">
+        <TopList title="Parties who owe us most" rows={d.topReceivable} empty="No party owes us anything." />
+        <TopList title="Parties we owe most" rows={d.topPayable} empty="We owe no party anything." />
       </div>
     </section>
   )
 }
 
-function TopList(props: { title: string; rows: DashboardParty[]; empty: string; investors?: boolean }): ReactNode {
-  const navigate = useNavigate()
+function TopList(props: { title: string; rows: DashboardParty[]; empty: string }): ReactNode {
   return (
     <div className="card dash-card">
       <div className="dash-card-head">
@@ -176,15 +210,7 @@ function TopList(props: { title: string; rows: DashboardParty[]; empty: string; 
           <tbody>
             {props.rows.map((r) => (
               <tr key={r.partyId}>
-                <td>
-                  {props.investors ? (
-                    <button className="link-button" onClick={() => navigate(`/investors?id=${r.partyId}`)}>
-                      {r.name}
-                    </button>
-                  ) : (
-                    r.name
-                  )}
-                </td>
+                <td>{r.name}</td>
                 <td className="num">{formatAmount(r.amountPaisa)}</td>
               </tr>
             ))}

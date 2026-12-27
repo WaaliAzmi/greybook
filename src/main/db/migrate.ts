@@ -8,9 +8,10 @@ import m006 from './migrations/006_party_types_expenses.sql?raw'
 import m007 from './migrations/007_slips_bills.sql?raw'
 import m008 from './migrations/008_stock_from.sql?raw'
 import m009 from './migrations/009_save_keys.sql?raw'
+import m010 from './migrations/010_other_entries.sql?raw'
 
 /** Ordered list; index + 1 is the schema version (PRAGMA user_version). */
-export const MIGRATIONS: string[] = [m001, m002, m003, m004, m005, m006, m007, m008, m009]
+export const MIGRATIONS: string[] = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 export function migrate(db: Database.Database): void {

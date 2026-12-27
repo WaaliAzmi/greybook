@@ -2,10 +2,13 @@
 import { formatDate, formatLongDate, slipDaysOf, today } from '@shared/dates'
 import { formatRs, sideText } from '@shared/money'
 import { col, type ReportDoc, type ReportRow, type ReportSection } from '@shared/report'
+import { hasOtherAccount } from '@shared/ledger'
 import {
+  BALANCE_ACCOUNT_LABEL,
   PARTY_TYPE_LABEL,
   PAYMENT_MODE_LABEL,
   partyTypesText,
+  type BalanceAccount,
   type Payment,
   type PaymentDirection,
   type InvestorProfit,
@@ -146,11 +149,13 @@ export function partyLedgerDoc(r: PartyLedgerReport): ReportDoc {
     title: 'Party Ledger',
     subtitle: [
       `${p.name}${p.phone ? ' · ' + p.phone : ''}${p.ntnGst ? ' · NTN/GST ' + p.ntnGst : ''}`,
-      p.types.length > 1
-        ? r.account
-          ? `Account: as ${PARTY_TYPE_LABEL[r.account].toLowerCase()}`
-          : `All accounts together (${partyTypesText(p.types)})`
-        : '',
+      r.account
+        ? p.types.length > 1 || r.account === 'other'
+          ? `Account: ${r.account === 'broker' ? PARTY_TYPE_LABEL.broker : BALANCE_ACCOUNT_LABEL[r.account]}`
+          : ''
+        : p.types.length > 1
+          ? `All accounts together (${partyTypesText(p.types)})`
+          : '',
       periodText(r.from, r.to) ?? '',
       ...(filtered ? [`Quality: ${r.qualityName}`] : [])
     ].filter(Boolean),
@@ -330,22 +335,23 @@ export function paymentsLedgerDoc(r: PaymentsLedgerReport, filterText: string[],
 
 /* ---------- Outstanding summary ---------- */
 
-export function outstandingDoc(r: OutstandingReport, hideZero: boolean, view: 'type' | 'combined' = 'type'): ReportDoc {
+/** account '': each party's accounts netted into one balance; else that account of each party that has it. */
+export function outstandingDoc(r: OutstandingReport, hideZero: boolean, account: '' | BalanceAccount = ''): ReportDoc {
   if (r.qualityName !== null) return qualityBillingDoc(r, r.qualityName)
-  return view === 'combined' ? combinedOutstandingDoc(r, hideZero) : perTypeOutstandingDoc(r, hideZero)
+  return account === '' ? combinedOutstandingDoc(r, hideZero) : perTypeOutstandingDoc(r, hideZero, account)
 }
 
 const drTotal = (balances: number[]): number => balances.reduce((n, b) => n + (b > 0 ? b : 0), 0)
 const crTotal = (balances: number[]): number => balances.reduce((n, b) => n + (b < 0 ? -b : 0), 0)
 
-/** Each account on its own: customers (what they owe), suppliers (what we owe), investors. */
-function perTypeOutstandingDoc(r: OutstandingReport, hideZero: boolean): ReportDoc {
+/** One account of each party that has it: customers, suppliers, investors or Other. */
+function perTypeOutstandingDoc(r: OutstandingReport, hideZero: boolean, account: BalanceAccount): ReportDoc {
   type Row = OutstandingReport['rows'][number]
-  const of = (t: 'supplier' | 'customer' | 'investor'): Row[] =>
-    r.rows.filter((x) => x.types.includes(t) && (!hideZero || x.balances[t] !== 0))
+  const has = (x: Row, t: BalanceAccount): boolean => (t === 'other' ? hasOtherAccount(x) || x.balances.other !== 0 : x.types.includes(t))
+  const of = (t: BalanceAccount): Row[] => r.rows.filter((x) => has(x, t) && (!hideZero || x.balances[t] !== 0))
   const section = (
     heading: string,
-    t: 'supplier' | 'customer' | 'investor',
+    t: BalanceAccount,
     cols: { key: string; header: string; value: (x: Row) => number }[]
   ): ReportSection => {
     const rows = of(t)
@@ -377,43 +383,54 @@ function perTypeOutstandingDoc(r: OutstandingReport, hideZero: boolean): ReportD
       emptyText: 'None'
     }
   }
-  const all = (['customer', 'supplier', 'investor'] as const).flatMap((t) => of(t).map((x) => x.balances[t]))
+  const all = of(account).map((x) => x.balances[account])
   const dr = drTotal(all)
   const cr = crTotal(all)
+  const sections: Record<BalanceAccount, ReportSection> = {
+    customer: section('Customers', 'customer', [
+      { key: 'billed', header: 'Total Sales', value: (x) => x.salesPaisa },
+      { key: 'paid', header: 'Total Received', value: (x) => x.receivedPaisa }
+    ]),
+    supplier: section('Suppliers', 'supplier', [
+      { key: 'billed', header: 'Total Purchases', value: (x) => x.purchasesPaisa },
+      { key: 'paid', header: 'Total Paid', value: (x) => x.paidPaisa }
+    ]),
+    investor: section('Investors', 'investor', [
+      { key: 'rcv', header: 'Received', value: (x) => x.investorReceivedPaisa },
+      { key: 'profit', header: 'Profit Owed', value: (x) => x.profitOwedPaisa },
+      { key: 'paid', header: 'Paid', value: (x) => x.investorPaidPaisa }
+    ]),
+    other: section('Other account (Other entries, payments For: Other)', 'other', [
+      { key: 'dr', header: 'They owe us', value: (x) => x.otherTheyOwePaisa },
+      { key: 'cr', header: 'We owe them', value: (x) => x.otherWeOwePaisa },
+      { key: 'rcv', header: 'Received', value: (x) => x.otherReceivedPaisa },
+      { key: 'paid', header: 'Paid', value: (x) => x.otherPaidPaisa }
+    ])
+  }
   return {
     title: 'Outstanding Summary',
-    subtitle: [`As of ${formatDate(r.asOf)}`, 'Balance of each account'],
+    subtitle: [`As of ${formatDate(r.asOf)}`, `${BALANCE_ACCOUNT_LABEL[account]} account only`],
     landscape: false,
-    sections: [
-      section('Customers', 'customer', [
-        { key: 'billed', header: 'Total Sales', value: (x) => x.salesPaisa },
-        { key: 'paid', header: 'Total Received', value: (x) => x.receivedPaisa }
-      ]),
-      section('Suppliers', 'supplier', [
-        { key: 'billed', header: 'Total Purchases', value: (x) => x.purchasesPaisa },
-        { key: 'paid', header: 'Total Paid', value: (x) => x.paidPaisa }
-      ]),
-      section('Investors', 'investor', [
-        { key: 'rcv', header: 'Received', value: (x) => x.investorReceivedPaisa },
-        { key: 'profit', header: 'Profit Owed', value: (x) => x.profitOwedPaisa },
-        { key: 'paid', header: 'Paid', value: (x) => x.investorPaidPaisa }
-      ])
-    ],
+    sections: [sections[account]],
     notes: [
       `Owed to us (${sideText('Dr')}): ${formatRs(dr)} · We owe (${sideText('Cr')}): ${formatRs(cr)} · Net: ${formatRs(Math.abs(dr - cr))} ${dr - cr > 0 ? sideText('Dr') : dr - cr < 0 ? sideText('Cr') : ''}`,
-      `Balances include opening balances (${sideText('Dr')} = the party owes us, ${sideText('Cr')} = we owe the party). A party with more than one type is listed under each, with that account's balance.`
+      `Balances include opening balances (${sideText('Dr')} = the party owes us, ${sideText('Cr')} = we owe the party). Only this account of each party is shown: pick All in Type for each party's accounts together.`
     ],
-    fileName: fileName('Outstanding', 'by type', fileAsOf(r.asOf))
+    fileName: fileName('Outstanding', `${BALANCE_ACCOUNT_LABEL[account]} account`, fileAsOf(r.asOf))
   }
 }
 
 /** Each party once, all its accounts together: receivables (they owe us) and payables (we owe them). */
 function combinedOutstandingDoc(r: OutstandingReport, hideZero: boolean): ReportDoc {
   type Row = OutstandingReport['rows'][number]
-  const debit = (x: Row): number => x.salesPaisa + x.paidPaisa + x.investorPaidPaisa
-  const credit = (x: Row): number => x.purchasesPaisa + x.receivedPaisa + x.investorReceivedPaisa + x.profitOwedPaisa
-  // brokers carry no balance
-  const rows = r.rows.filter((x) => !x.types.includes('broker') && (!hideZero || x.balancePaisa !== 0))
+  const debit = (x: Row): number => x.salesPaisa + x.paidPaisa + x.investorPaidPaisa + x.otherTheyOwePaisa + x.otherPaidPaisa
+  const credit = (x: Row): number =>
+    x.purchasesPaisa + x.receivedPaisa + x.investorReceivedPaisa + x.profitOwedPaisa + x.otherWeOwePaisa + x.otherReceivedPaisa
+  // a broker's payments are brokerage, so a broker carries no balance (unless it has Other entries)
+  const shown = r.rows.filter((x) => (!x.types.includes('broker') || x.balancePaisa !== 0) && (!hideZero || x.balancePaisa !== 0))
+  // the Other accounts (not trading parties) on their own, as on the Dashboard and the Balance Sheet
+  const accounts = shown.filter((x) => x.types.includes('account'))
+  const rows = shown.filter((x) => !x.types.includes('account'))
   const recv = rows.filter((x) => x.balancePaisa > 0 || (x.balancePaisa === 0 && x.types.includes('customer')))
   const pay = rows.filter((x) => !recv.includes(x))
   const section = (heading: string, list: Row[], sign: 1 | -1, balanceHeader: string): ReportSection => ({
@@ -450,17 +467,36 @@ function combinedOutstandingDoc(r: OutstandingReport, hideZero: boolean): Report
   })
   const totalRecv = sum(recv, (x) => x.balancePaisa)
   const totalPay = -sum(pay, (x) => x.balancePaisa)
+  const accDr = drTotal(accounts.map((x) => x.balancePaisa))
+  const accCr = crTotal(accounts.map((x) => x.balancePaisa))
+  const accountsSection: ReportSection = {
+    heading: 'Other accounts (not trading parties)',
+    columns: [
+      col('name', 'Account'),
+      col('opening', 'Opening', 'balance'),
+      col('dr', 'Total Debit', 'money'),
+      col('cr', 'Total Credit', 'money'),
+      col('bal', 'Balance', 'balance')
+    ],
+    rows: accounts.map((x) => ({ cells: { name: x.name, opening: x.openingPaisa, dr: debit(x), cr: credit(x), bal: x.balancePaisa } })),
+    totals: {
+      cells: { name: `Total (${accounts.length})`, dr: sum(accounts, debit), cr: sum(accounts, credit), bal: sum(accounts, (x) => x.balancePaisa) }
+    },
+    emptyText: 'None'
+  }
   return {
     title: 'Outstanding Summary',
     subtitle: [`As of ${formatDate(r.asOf)}`, 'All accounts of each party together'],
     landscape: false,
     sections: [
       section('Receivables (parties owe us)', recv, 1, 'Balance Receivable'),
-      section('Payables (we owe parties)', pay, -1, 'Balance Payable')
+      section('Payables (we owe parties)', pay, -1, 'Balance Payable'),
+      ...(accounts.length ? [accountsSection] : [])
     ],
     notes: [
       `Total receivable: ${formatRs(totalRecv)} · Total payable: ${formatRs(totalPay)} · Net: ${formatRs(totalRecv - totalPay)}`,
-      'Balances include opening balances. Debit = sold to the party or paid to them; Credit = bought from them, received from them, or profit owed to them.'
+      ...(accounts.length ? [`Other accounts: owe us ${formatRs(accDr)} · we owe ${formatRs(accCr)}`] : []),
+      'Each party\'s accounts (supplier, customer, investor and Other) are netted into one balance, as on the Dashboard and the Balance Sheet. Balances include opening balances. Debit = sold to the party, paid to them, or they owe us (Other entry); Credit = bought from them, received from them, profit owed to them, or we owe them (Other entry).'
     ],
     fileName: fileName('Outstanding', 'all accounts', fileAsOf(r.asOf))
   }

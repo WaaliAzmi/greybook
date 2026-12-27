@@ -84,10 +84,14 @@ const SELECT = PAYMENT_SELECT
 /** "%" and "_" typed in a search mean themselves */
 const likeParam = (s: string): string => `%${s.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`
 
+const ACCOUNTS: PaymentAccount[] = ['trade', 'investor', 'broker', 'other']
+
 function paymentWhere(f: PaymentFilter): { sql: string; params: Record<string, unknown> } {
+  const accounts = ACCOUNTS.filter((a) => f.accounts?.includes(a))
   const where: string[] = []
   if (f.direction) where.push('y.direction = @direction')
   if (f.account) where.push('y.account = @account')
+  if (accounts.length) where.push(`y.account IN (${accounts.map((_, i) => '@acc' + i).join(', ')})`)
   if (f.from) where.push('y.date >= @from')
   if (f.to) where.push('y.date <= @to')
   if (f.partyId) where.push('y.party_id = @partyId')
@@ -100,6 +104,7 @@ function paymentWhere(f: PaymentFilter): { sql: string; params: Record<string, u
     params: {
       direction: f.direction ?? null,
       account: f.account ?? null,
+      ...Object.fromEntries(accounts.map((a, i) => ['acc' + i, a])),
       from: f.from ?? null,
       to: f.to ?? null,
       partyId: f.partyId ?? null,

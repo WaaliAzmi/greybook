@@ -35,6 +35,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/investors', label: 'Investors' },
       { to: '/brokers', label: 'Brokers' },
       { to: '/expenses', label: 'Expenses' },
+      { to: '/other-entries', label: 'Other Entries' },
       { to: '/qualities', label: 'Qualities' }
     ]
   },

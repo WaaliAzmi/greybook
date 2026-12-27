@@ -11,6 +11,7 @@ import { listEntries, listEntriesPage, lotInUse } from '../db/repos/entries'
 import * as bills from '../db/repos/bills'
 import { listPayments, listPaymentsPage } from '../db/repos/payments'
 import { listCategories, listExpensesPage } from '../db/repos/expenses'
+import { listOthersPage } from '../db/repos/others'
 import { getSettings, saveSettings } from '../db/repos/settings'
 import * as auth from '../services/auth'
 import * as records from '../services/records'
@@ -117,6 +118,11 @@ const handlers: Registry = {
   'expenses.create': { access: 'user', run: (i, ctx) => records.createExpense(getDb(), i, uid(ctx)) },
   'expenses.update': { access: 'user', run: ({ id, ...e }) => records.updateExpense(getDb(), id, e) },
   'expenses.delete': { access: 'user', run: (i) => records.deleteExpense(getDb(), i.id) },
+  'others.page': { access: 'user', run: (i) => listOthersPage(getDb(), i) },
+  'others.create': { access: 'user', run: (i, ctx) => records.createOther(getDb(), i, uid(ctx)) },
+  'others.update': { access: 'user', run: ({ id, ...e }) => records.updateOther(getDb(), id, e) },
+  'others.delete': { access: 'user', run: (i) => records.deleteOther(getDb(), i.id) },
+  'others.assets': { access: 'user', run: (i) => records.otherAssets(getDb(), i ?? {}) },
 
   'reports.partyLedger': {
     access: 'user',

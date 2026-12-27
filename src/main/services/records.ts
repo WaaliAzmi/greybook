@@ -16,7 +16,10 @@ import type {
   InvestorProfit,
   InvestorProfitInput,
   InvestorShareInput,
+  FixedAsset,
   LotTotal,
+  OtherEntry,
+  OtherEntryInput,
   Party,
   PartyInput,
   PartyType,
@@ -37,6 +40,7 @@ import {
   firstIssue,
   investorProfitSchema,
   lotTotalSchema,
+  otherEntrySchema,
   partySchema,
   paymentSchema,
   qualitySchema,
@@ -52,6 +56,7 @@ import * as investments from '../db/repos/investments'
 import * as profits from '../db/repos/profits'
 import * as expenses from '../db/repos/expenses'
 import * as bills from '../db/repos/bills'
+import * as others from '../db/repos/others'
 
 const is = (p: Party, t: PartyType): boolean => p.types.includes(t)
 
@@ -78,6 +83,11 @@ export function getRecord(db: Database.Database, ref: RecordRef): EditableRecord
     case 'expense': {
       const expense = expenses.getExpense(db, id)
       if (expense) return { kind: 'expense', expense }
+      break
+    }
+    case 'other': {
+      const other = others.getOther(db, id)
+      if (other) return { kind: 'other', other }
       break
     }
   }
@@ -130,6 +140,14 @@ export function deleteParty(db: Database.Database, id: number): void {
   }
 }
 
+/** The party must exist, and be active unless it was already on the record (any type). */
+function checkAnyParty(db: Database.Database, partyId: number, previousPartyId?: number): Party {
+  const p = parties.getParty(db, partyId)
+  if (!p) throw new AppError('Select a party from the list.')
+  if (!p.isActive && p.id !== previousPartyId) throw new AppError(`"${p.name}" is inactive.`)
+  return p
+}
+
 /** The party must exist, have this type, and be active unless it was already on the record. */
 function checkParty(db: Database.Database, partyId: number, type: PartyType, previousPartyId?: number): Party {
   const p = parties.getParty(db, partyId)
@@ -141,7 +159,8 @@ function checkParty(db: Database.Database, partyId: number, type: PartyType, pre
 
 /**
  * Payments: the account says who the party is to us. Trade: paid to a supplier, received from a
- * customer. Investor: either way (capital in, returns out). Broker: paid only.
+ * customer. Investor: either way (capital in, returns out). Broker: paid only. Other: any party,
+ * either way (it settles the party's Other entries).
  */
 function checkPaymentParty(
   db: Database.Database,
@@ -150,6 +169,7 @@ function checkPaymentParty(
   account: PaymentAccount,
   previousPartyId?: number
 ): Party {
+  if (account === 'other') return checkAnyParty(db, partyId, previousPartyId)
   const type: PartyType = account === 'trade' ? sideForDirection(direction) : account
   return checkParty(db, partyId, type, previousPartyId)
 }
@@ -222,7 +242,11 @@ function parseEntry(input: TradeEntryInput): ParsedTradeEntry {
  * The record already saved with this save key, if any: the same Save sent again (its answer was
  * lost, e.g. on a slow connection) gets that record back instead of making a second copy.
  */
-function savedWith(db: Database.Database, table: 'trade_entries' | 'payments' | 'expenses', key: string | undefined): number | null {
+function savedWith(
+  db: Database.Database,
+  table: 'trade_entries' | 'payments' | 'expenses' | 'other_entries',
+  key: string | undefined
+): number | null {
   if (!key) return null
   const r = db.prepare(`SELECT id FROM ${table} WHERE save_key = ?`).get(key) as { id: number } | undefined
   return r?.id ?? null
@@ -562,4 +586,71 @@ export function updateExpense(db: Database.Database, id: number, input: ExpenseI
 export function deleteExpense(db: Database.Database, id: number): void {
   if (!expenses.getExpense(db, id)) throw new AppError('Expense not found.')
   expenses.deleteExpense(db, id)
+}
+
+/* ---------- Other entries: amounts that are not for cloth, owed by a party or paid at once ---------- */
+
+function parseOther(input: OtherEntryInput): OtherEntryInput {
+  const parsed = otherEntrySchema.safeParse(input)
+  if (!parsed.success) throw new AppError(firstIssue(parsed.error))
+  return parsed.data
+}
+
+/**
+ * A fixed asset sold must name an asset bought (a Cr asset entry) that no other entry has sold,
+ * dated on or before the sale. An asset bought that has been sold stays an asset bought, dated on
+ * or before its sale.
+ */
+function checkAsset(db: Database.Database, e: OtherEntryInput, selfId?: number): void {
+  if (e.kind === 'asset' && e.side === 'Dr') {
+    const bought = e.assetEntryId ? others.getOther(db, e.assetEntryId) : null
+    if (!bought || bought.id === selfId || bought.kind !== 'asset' || bought.side !== 'Cr') {
+      throw new AppError('Select the asset sold from the list.')
+    }
+    if (bought.soldById !== null && bought.soldById !== selfId) throw new AppError(`"${bought.description}" is already sold.`)
+    if (e.date < bought.date) throw new AppError(`"${bought.description}" was bought on ${formatDate(bought.date)}: it can't be sold before that.`)
+  }
+  if (selfId === undefined) return
+  const existing = others.getOther(db, selfId)
+  if (existing?.soldById) {
+    const sale = others.getOther(db, existing.soldById)!
+    if (e.kind !== 'asset' || e.side !== 'Cr') {
+      throw new AppError(`This asset was sold on ${formatDate(sale.date)}. Delete that sale first to change what this entry is for.`)
+    }
+    if (e.date > sale.date) throw new AppError(`This asset was sold on ${formatDate(sale.date)}: it can't be bought after that.`)
+  }
+}
+
+export function createOther(db: Database.Database, input: OtherEntryInput, userId: number | null): OtherEntry {
+  const e = parseOther(input)
+  const again = savedWith(db, 'other_entries', e.saveKey)
+  if (again !== null) return others.getOther(db, again)!
+  if (e.partyId !== null) checkAnyParty(db, e.partyId)
+  checkAsset(db, e)
+  return others.insertOther(db, e, userId)
+}
+
+export function updateOther(db: Database.Database, id: number, input: OtherEntryInput): OtherEntry {
+  const e = parseOther(input)
+  const existing = others.getOther(db, id)
+  if (!existing) throw new AppError('Other entry not found.')
+  if (e.partyId !== null) checkAnyParty(db, e.partyId, existing.partyId ?? undefined)
+  checkAsset(db, e, id)
+  return others.updateOther(db, id, e)
+}
+
+export function deleteOther(db: Database.Database, id: number): void {
+  const existing = others.getOther(db, id)
+  if (!existing) throw new AppError('Other entry not found.')
+  if (existing.soldById) {
+    const sale = others.getOther(db, existing.soldById)!
+    throw new AppError(`This asset was sold on ${formatDate(sale.date)}. Delete that sale first.`)
+  }
+  others.deleteOther(db, id)
+}
+
+/** Fixed assets bought and not sold, for an asset sale's "Asset sold" (saleId: also the one it sold). */
+export function otherAssets(db: Database.Database, input: { saleId?: number }): FixedAsset[] {
+  const saleId = input?.saleId
+  return others.assetsHeld(db, Number.isInteger(saleId) && saleId! > 0 ? saleId : undefined)
 }

@@ -109,7 +109,7 @@ describe('a party with several types', () => {
     pay('paid', 'trade', m, 4000000) // paid Rs 40,000 for cloth
     pay('received', 'investor', m, 20000000) // Rs 200,000 capital in
     const row = reports.outstanding(db, '2026-12-31').rows.find((r) => r.partyId === m)!
-    expect(row.balances).toEqual({ supplier: -100000 - 10000000 + 4000000, customer: 0, investor: -50000 - 20000000 })
+    expect(row.balances).toEqual({ supplier: -100000 - 10000000 + 4000000, customer: 0, investor: -50000 - 20000000, other: 0 })
     expect(row.balancePaisa).toBe(row.balances.supplier + row.balances.investor)
 
     const supplierView = reports.partyLedger(db, m, undefined, undefined, undefined, 'supplier')
@@ -267,9 +267,13 @@ describe('financial statements', () => {
     const bs = statements.balanceSheet(db, '2026-04-30')
     expect(bs).toMatchObject({
       stockPaisa: 4100000, // lot 1 Rs 40,000 + 10 m bought without a lot
-      receivableFromCustomersPaisa: 0, // 99,000 sold with GST, 99,000 received
-      payableToSuppliersPaisa: 1000000 + 11000000 + 100000 - 5000000,
-      investorFundsPaisa: 20000000 + 300000,
+      // each party's accounts netted: the shop 99,000 sold with GST, 99,000 received
+      receivablePaisa: 0,
+      receivableCount: 0,
+      // the mill (opening + purchases − paid) and the investor (capital + profit owed)
+      payablePaisa: 1000000 + 11000000 + 100000 - 5000000 + 20000000 + 300000,
+      payableCount: 2,
+      fixedAssetsPaisa: 0,
       gstPayablePaisa: 0,
       gstRecoverablePaisa: 100000 // input 10,000 − output 9,000
     })
@@ -330,11 +334,13 @@ describe('financial statements', () => {
     expect(d.year).toEqual(statements.profitLoss(db, '2025-07-01', '2026-04-30'))
     expect(d).toMatchObject({
       receivablePaisa: 0,
-      payablePaisa: bs.payableToSuppliersPaisa,
-      investorsPaisa: 20300000,
+      payablePaisa: bs.payablePaisa,
       topReceivable: [],
-      topPayable: [{ partyId: s, name: 'Mill', amountPaisa: bs.payableToSuppliersPaisa }],
-      topInvestors: [{ partyId: i, name: 'Investor', amountPaisa: 20300000 }],
+      // by each party's net balance, largest first
+      topPayable: [
+        { partyId: i, name: 'Investor', amountPaisa: 20300000 },
+        { partyId: s, name: 'Mill', amountPaisa: bs.payablePaisa - 20300000 }
+      ],
       cashPaisa: 2000000 - 5600000,
       bankPaisa: 9900000 + 20000000,
       gstNetPaisa: -100000,

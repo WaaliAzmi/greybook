@@ -105,16 +105,20 @@ export function tradeParties(kind: TradeKind, view: BalanceView = 'type'): Party
   }
 }
 
-/** Payments Received / Paid: the customers (suppliers) with trade payments that way. */
+/** Payments Received / Paid: the parties with payments that way (trade, or For: Other: any party or Other account). */
 export function paymentParties(direction: PaymentDirection, view: BalanceView = 'type'): PartyListView {
   const received = direction === 'received'
   const count = (r: PartyRow): number => (received ? r.receivedCount : r.paidCount)
-  const amount = (r: PartyRow): number => (received ? r.receivedPaisa : r.paidPaisa)
-  const balance = balanceOf(received ? 'customer' : 'supplier', view)
+  // trade payments and those For: Other, as the party's payment list shows them
+  const amount = (r: PartyRow): number => (received ? r.receivedPaisa + r.otherReceivedPaisa : r.paidPaisa + r.otherPaidPaisa)
+  const byType = balanceOf(received ? 'customer' : 'supplier', view)
+  // a party that is not a customer (supplier) here was paid For: Other: its Other account is the one
+  const balance = (r: PartyRow): number =>
+    view === 'combined' || r.types.includes(received ? 'customer' : 'supplier') ? byType(r) : r.balances.other
   return {
     keep: (r) => count(r) > 0,
     columns: [
-      { header: received ? 'Customer' : 'Supplier', type: 'text', value: (r) => r.name },
+      { header: 'Party', type: 'text', value: (r) => r.name },
       { header: 'Type', type: 'text', value: (r) => partyTypesText(r.types) },
       { header: 'Phone', type: 'text', value: (r) => r.phone },
       { header: 'Payments', type: 'int', value: count },

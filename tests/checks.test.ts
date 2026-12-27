@@ -199,6 +199,7 @@ describe('Check books', () => {
       payments: [],
       expenses: [],
       profits: [],
+      others: [],
       parties: off,
       trialBalance: statements.trialBalance(db, '2026-12-31'),
       balanceSheet: statements.balanceSheet(db, '2026-12-31'),

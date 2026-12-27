@@ -8,9 +8,13 @@
  * quality; cost is without GST.
  */
 import { partyNamedIn, remarkNamesParty } from './partyMatch'
-import { ACCOUNT_TYPES, PARTY_TYPE_LABEL } from './types'
+import { BALANCE_ACCOUNTS, BALANCE_ACCOUNT_LABEL } from './types'
 import type {
+  AssetSale,
   BeyondStockLine,
+  FixedAsset,
+  OtherKind,
+  Side,
   StockMatch,
   TradeKind,
   BalanceSheetReport,
@@ -344,6 +348,70 @@ export interface BookTotals {
   expenses: { name: string; amountPaisa: number }[]
   brokeragePaisa: number
   investorProfitPaisa: number
+  /** Other entries in the period (otherBook) */
+  otherIncomePaisa: number
+  otherExpensesPaisa: number
+  assetSales: AssetSale[]
+  /** fixed assets held at the end of the period, at cost */
+  fixedAssets: FixedAsset[]
+}
+
+/** An Other entry, as both backends fetch them for otherBook. */
+export interface OtherMove {
+  id: number
+  date: string
+  /** null: no party (paid or received at once) */
+  partyName: string | null
+  side: Side
+  kind: OtherKind
+  assetEntryId: number | null
+  amountPaisa: number
+  description: string
+}
+
+/**
+ * What the Other entries add to the books between two dates:
+ *   other income (other, Dr) and other expenses (other, Cr) dated in the period;
+ *   fixed assets sold in the period (asset, Dr): the price less the cost of the asset bought;
+ *   fixed assets held on `to`: bought (asset, Cr) on or before it and not sold by then.
+ */
+export function otherBook(
+  moves: OtherMove[],
+  from: string,
+  to: string
+): Pick<BookTotals, 'otherIncomePaisa' | 'otherExpensesPaisa' | 'assetSales' | 'fixedAssets'> {
+  const inPeriod = moves.filter((m) => m.date >= from && m.date <= to)
+  const byId = new Map(moves.map((m) => [m.id, m]))
+  const soldBy = new Map(moves.filter((m) => m.kind === 'asset' && m.side === 'Dr' && m.assetEntryId).map((m) => [m.assetEntryId!, m]))
+  const sum = (list: OtherMove[]): number => list.reduce((n, m) => n + m.amountPaisa, 0)
+  const assetSales = inPeriod
+    .filter((m) => m.kind === 'asset' && m.side === 'Dr')
+    .map((m): AssetSale => {
+      const bought = m.assetEntryId ? byId.get(m.assetEntryId) : undefined
+      return {
+        entryId: m.id,
+        date: m.date,
+        description: bought?.description ?? m.description,
+        partyName: m.partyName,
+        pricePaisa: m.amountPaisa,
+        costPaisa: bought?.amountPaisa ?? 0
+      }
+    })
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.entryId - b.entryId))
+  const fixedAssets = moves
+    .filter((m) => m.kind === 'asset' && m.side === 'Cr' && m.date <= to)
+    .filter((m) => {
+      const sale = soldBy.get(m.id)
+      return !sale || sale.date > to
+    })
+    .map((m): FixedAsset => ({ entryId: m.id, date: m.date, description: m.description, partyName: m.partyName, costPaisa: m.amountPaisa }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.entryId - b.entryId))
+  return {
+    otherIncomePaisa: sum(inPeriod.filter((m) => m.kind === 'other' && m.side === 'Dr')),
+    otherExpensesPaisa: sum(inPeriod.filter((m) => m.kind === 'other' && m.side === 'Cr')),
+    assetSales,
+    fixedAssets
+  }
 }
 
 const byName = <T extends { name: string }>(list: T[]): T[] => [...list].sort((a, b) => a.name.localeCompare(b.name))
@@ -366,6 +434,7 @@ export function buildProfitLoss(
   const grossProfitPaisa = t.salesExGstPaisa - costOfSalesPaisa
   const expenses = byName(t.expenses.filter((e) => e.amountPaisa !== 0))
   const expensesPaisa = total(expenses)
+  const assetGainPaisa = assetGainOf(t.assetSales)
   return {
     from,
     to,
@@ -382,37 +451,57 @@ export function buildProfitLoss(
     expensesPaisa,
     brokeragePaisa: t.brokeragePaisa,
     investorProfitPaisa: t.investorProfitPaisa,
-    netProfitPaisa: grossProfitPaisa - expensesPaisa - t.brokeragePaisa - t.investorProfitPaisa,
+    otherIncomePaisa: t.otherIncomePaisa,
+    otherExpensesPaisa: t.otherExpensesPaisa,
+    assetSales: t.assetSales,
+    assetGainPaisa,
+    netProfitPaisa:
+      grossProfitPaisa - expensesPaisa - t.brokeragePaisa - t.investorProfitPaisa + t.otherIncomePaisa - t.otherExpensesPaisa + assetGainPaisa,
     unratedCount
   }
 }
+
+/** Gain (+) or loss (−) on the fixed assets sold. */
+export const assetGainOf = (sales: AssetSale[]): number => sales.reduce((n, s) => n + s.pricePaisa - s.costPaisa, 0)
 
 const dr = (n: number): number => (n > 0 ? n : 0)
 const cr = (n: number): number => (n < 0 ? -n : 0)
 const sumOf = (rows: OutstandingRow[], f: (r: OutstandingRow) => number): number => rows.reduce((n, r) => n + f(r), 0)
 
-/** `rows`: every party's account balances as of the date (Outstanding Summary). */
+const isAccountRow = (r: OutstandingRow): boolean => r.types.includes('account')
+
+/**
+ * `rows`: every party's account balances as of the date (Outstanding Summary). Each party's
+ * accounts are netted into one balance (balancePaisa): Dr = receivable, Cr = payable. The Other
+ * accounts (not trading parties) are shown on their own lines.
+ */
 export function buildBalanceSheet(
   asOf: string,
   rows: OutstandingRow[],
   stock: { lines: StockLine[]; valuePaisa: number },
-  gst: { outputGstPaisa: number; inputGstPaisa: number },
+  t: Pick<BookTotals, 'outputGstPaisa' | 'inputGstPaisa' | 'fixedAssets'>,
   unratedCount = 0
 ): BalanceSheetReport {
-  const netGst = gst.outputGstPaisa - gst.inputGstPaisa
+  const netGst = t.outputGstPaisa - t.inputGstPaisa
+  const fixedAssetsPaisa = total(t.fixedAssets.map((a) => ({ amountPaisa: a.costPaisa })))
+  const parties = rows.filter((x) => !isAccountRow(x))
+  const accounts = rows.filter(isAccountRow)
   const r = {
-    receivableFromCustomersPaisa: sumOf(rows, (x) => dr(x.balances.customer)),
-    advancesToSuppliersPaisa: sumOf(rows, (x) => dr(x.balances.supplier)),
-    dueFromInvestorsPaisa: sumOf(rows, (x) => dr(x.balances.investor)),
+    fixedAssetsPaisa,
+    fixedAssets: t.fixedAssets,
+    receivablePaisa: sumOf(parties, (x) => dr(x.balancePaisa)),
+    payablePaisa: sumOf(parties, (x) => cr(x.balancePaisa)),
+    receivableCount: parties.filter((x) => x.balancePaisa > 0).length,
+    payableCount: parties.filter((x) => x.balancePaisa < 0).length,
+    accountsReceivablePaisa: sumOf(accounts, (x) => dr(x.balancePaisa)),
+    accountsPayablePaisa: sumOf(accounts, (x) => cr(x.balancePaisa)),
+    accountsReceivableCount: accounts.filter((x) => x.balancePaisa > 0).length,
+    accountsPayableCount: accounts.filter((x) => x.balancePaisa < 0).length,
     gstRecoverablePaisa: cr(netGst),
-    payableToSuppliersPaisa: sumOf(rows, (x) => cr(x.balances.supplier)),
-    advancesFromCustomersPaisa: sumOf(rows, (x) => cr(x.balances.customer)),
-    investorFundsPaisa: sumOf(rows, (x) => cr(x.balances.investor)),
     gstPayablePaisa: dr(netGst)
   }
-  const totalAssetsPaisa =
-    stock.valuePaisa + r.receivableFromCustomersPaisa + r.advancesToSuppliersPaisa + r.dueFromInvestorsPaisa + r.gstRecoverablePaisa
-  const totalLiabilitiesPaisa = r.payableToSuppliersPaisa + r.advancesFromCustomersPaisa + r.investorFundsPaisa + r.gstPayablePaisa
+  const totalAssetsPaisa = stock.valuePaisa + fixedAssetsPaisa + r.receivablePaisa + r.accountsReceivablePaisa + r.gstRecoverablePaisa
+  const totalLiabilitiesPaisa = r.payablePaisa + r.accountsPayablePaisa + r.gstPayablePaisa
   return {
     asOf,
     stockPaisa: stock.valuePaisa,
@@ -441,8 +530,9 @@ export function buildTrialBalance(
     if (signed !== 0) lines.push({ group, account, debitPaisa: dr(signed), creditPaisa: cr(signed) })
   }
   for (const r of [...rows].sort((a, b) => a.name.localeCompare(b.name))) {
-    for (const a of ACCOUNT_TYPES) add('Parties', `${r.name} (${PARTY_TYPE_LABEL[a]})`, r.balances[a])
+    for (const a of BALANCE_ACCOUNTS) add('Parties', `${r.name} (${BALANCE_ACCOUNT_LABEL[a]})`, r.balances[a])
   }
+  for (const a of t.fixedAssets) add('Fixed assets', a.description, a.costPaisa)
   add('Trading', 'Sales (without GST)', -t.salesExGstPaisa)
   add('Trading', 'Purchases (without GST)', t.purchasesExGstPaisa)
   add('GST', 'GST on sales (output)', -t.outputGstPaisa)
@@ -450,6 +540,9 @@ export function buildTrialBalance(
   for (const e of byName(t.expenses)) add('Expenses', e.name, e.amountPaisa)
   add('Expenses', 'Brokerage', t.brokeragePaisa)
   add('Expenses', "Investors' profit", t.investorProfitPaisa)
+  add('Other', 'Other income', -t.otherIncomePaisa)
+  add('Other', 'Other expenses', t.otherExpensesPaisa)
+  add('Other', 'Gain (loss) on assets sold', -assetGainOf(t.assetSales))
   add('Cash & bank', 'Cash in hand', cash.cashPaisa)
   add('Cash & bank', 'Bank', cash.bankPaisa)
   const openings = sumOf(rows, (r) => r.openingPaisa) + cash.openingCashPaisa + cash.openingBankPaisa
@@ -516,6 +609,7 @@ export function buildGstSummary(
 
 const top = (rows: OutstandingRow[], amount: (r: OutstandingRow) => number): DashboardParty[] =>
   rows
+    .filter((r) => !isAccountRow(r))
     .map((r) => ({ partyId: r.partyId, name: r.name, amountPaisa: amount(r) }))
     .filter((p) => p.amountPaisa > 0)
     .sort((a, b) => b.amountPaisa - a.amountPaisa || a.name.localeCompare(b.name))
@@ -539,12 +633,16 @@ export function buildDashboard(
     asOf,
     month,
     year,
-    receivablePaisa: bs.receivableFromCustomersPaisa,
-    payablePaisa: bs.payableToSuppliersPaisa,
-    investorsPaisa: bs.investorFundsPaisa,
-    topReceivable: top(rows, (r) => dr(r.balances.customer)),
-    topPayable: top(rows, (r) => cr(r.balances.supplier)),
-    topInvestors: top(rows, (r) => cr(r.balances.investor)),
+    receivablePaisa: bs.receivablePaisa,
+    payablePaisa: bs.payablePaisa,
+    receivableCount: bs.receivableCount,
+    payableCount: bs.payableCount,
+    accountsReceivablePaisa: bs.accountsReceivablePaisa,
+    accountsPayablePaisa: bs.accountsPayablePaisa,
+    accountsReceivableCount: bs.accountsReceivableCount,
+    accountsPayableCount: bs.accountsPayableCount,
+    topReceivable: top(rows, (r) => dr(r.balancePaisa)),
+    topPayable: top(rows, (r) => cr(r.balancePaisa)),
     cashPaisa: cash.cashPaisa,
     bankPaisa: cash.bankPaisa,
     gstNetPaisa: bs.gstPayablePaisa - bs.gstRecoverablePaisa,

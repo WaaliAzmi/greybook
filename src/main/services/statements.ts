@@ -13,11 +13,12 @@ import {
   buildProfitLoss,
   buildTrialBalance,
   inBook,
+  otherBook,
   valueStock,
   type BookTotals,
   type StockMove
 } from '@shared/statements'
-import { PAYMENT_ACCOUNT_LABEL } from '@shared/types'
+import { PAYMENT_ACCOUNT_LABEL, type PaymentAccount } from '@shared/types'
 import type {
   BalanceSheetReport,
   CashBookKind,
@@ -34,7 +35,8 @@ import { isIsoDate } from '@shared/validation'
 import { AppError } from '../errors'
 import { getSettings } from '../db/repos/settings'
 import { getCategory, listExpenses } from '../db/repos/expenses'
-import { checkDates, partyTotals } from './reports'
+import { listOthers, otherMoves } from '../db/repos/others'
+import { checkDates, otherInfo, partyTotals } from './reports'
 
 const BEGINNING = '0000-01-01'
 const END = '9999-12-31'
@@ -83,7 +85,7 @@ export function stockMoves(db: Database.Database): StockMove[] {
   }))
 }
 
-/** Sales, purchases, GST, expenses, brokerage and investors' profit between two dates. */
+/** Sales, purchases, GST, expenses, brokerage, investors' profit and Other entries between two dates. */
 export function bookTotals(db: Database.Database, from: string, to: string): BookTotals {
   const t = db
     .prepare(
@@ -115,7 +117,8 @@ export function bookTotals(db: Database.Database, from: string, to: string): Boo
     inputGstPaisa: t.p_gst,
     expenses: expenses.map((e) => ({ name: e.name, amountPaisa: e.amount })),
     brokeragePaisa: other.brokerage,
-    investorProfitPaisa: other.profit
+    investorProfitPaisa: other.profit,
+    ...otherBook(otherMoves(db), from, to)
   }
 }
 
@@ -169,7 +172,7 @@ export function balanceSheet(db: Database.Database, asOf: string): BalanceSheetR
   )
 }
 
-/** Every payment (any account) and expense between two dates, as money in / out. */
+/** Every payment (any account), expense and Other entry paid at once (no party) between two dates, as money in / out. */
 export function cashMovements(db: Database.Database, from: string, to: string): Omit<CashBookRow, 'balancePaisa'>[] {
   const pays = db
     .prepare(
@@ -180,7 +183,7 @@ export function cashMovements(db: Database.Database, from: string, to: string): 
     id: number
     date: string
     direction: 'received' | 'paid'
-    account: 'trade' | 'investor' | 'broker'
+    account: PaymentAccount
     amount_paisa: number
     mode: PaymentMode
     reference: string | null
@@ -192,6 +195,7 @@ export function cashMovements(db: Database.Database, from: string, to: string): 
        FROM expenses e JOIN expense_categories c ON c.id = e.category_id WHERE e.date BETWEEN @from AND @to`
     )
     .all({ from, to }) as { id: number; date: string; amount_paisa: number; mode: PaymentMode; reference: string | null; remarks: string | null; category: string }[]
+  const oths = listOthers(db, { from, to }).filter((o) => o.partyId === null && o.mode !== null)
   return [
     ...pays.map((y) => ({
       date: y.date,
@@ -214,6 +218,16 @@ export function cashMovements(db: Database.Database, from: string, to: string): 
       reference: e.reference,
       inPaisa: 0,
       outPaisa: e.amount_paisa
+    })),
+    ...oths.map((o) => ({
+      date: o.date,
+      source: 'other' as const,
+      id: o.id,
+      description: otherInfo(o),
+      mode: o.mode!,
+      reference: null,
+      inPaisa: o.side === 'Dr' ? o.amountPaisa : 0,
+      outPaisa: o.side === 'Cr' ? o.amountPaisa : 0
     }))
   ]
 }

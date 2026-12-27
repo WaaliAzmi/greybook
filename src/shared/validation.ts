@@ -35,16 +35,16 @@ export const newUserSchema = z.object({
 const openingSchema = z.object({ amountPaisa: scaled, side: z.enum(['Dr', 'Cr']) }).optional()
 
 /**
- * A party: one or more types (a broker only on its own), and an opening balance for each account
+ * A party: one or more types (a broker or an Other account only on its own), and an opening balance for each account
  * it has (supplier, customer, investor). Openings of types not ticked, and zero ones, are dropped.
  */
 export const partySchema = z
   .object({
     name: z.string().trim().min(1, 'Name is required').max(120),
     types: z
-      .array(z.enum(['supplier', 'customer', 'investor', 'broker']))
+      .array(z.enum(['supplier', 'customer', 'investor', 'broker', 'account']))
       .min(1, 'Tick at least one type')
-      .max(4)
+      .max(5)
       .transform((list) => PARTY_TYPES.filter((t) => list.includes(t))),
     phone: optText(40),
     address: optText(300),
@@ -57,6 +57,9 @@ export const partySchema = z
   .superRefine((v, ctx) => {
     if (v.types.includes('broker') && v.types.length > 1) {
       ctx.addIssue({ code: 'custom', message: 'A broker cannot also be a supplier, customer or investor', path: ['types'] })
+    }
+    if (v.types.includes('account') && v.types.length > 1) {
+      ctx.addIssue({ code: 'custom', message: 'An Other account cannot also be another type', path: ['types'] })
     }
   })
   .transform((v) => {
@@ -210,7 +213,7 @@ export const attachInvestmentsSchema = z.object({
 export const paymentSchema = z
   .object({
     direction: z.enum(['received', 'paid']),
-    account: z.enum(['trade', 'investor', 'broker']).default('trade'),
+    account: z.enum(['trade', 'investor', 'broker', 'other']).default('trade'),
     date: isoDate,
     partyId: id,
     amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
@@ -290,18 +293,47 @@ export const expenseSchema = z.object({
   saveKey: z.string().min(8).max(64).optional()
 })
 
+/**
+ * An Other entry (an amount owed that is not for cloth). A fixed asset sold names the Other entry
+ * that bought it; only a sale does.
+ */
+export const otherEntrySchema = z
+  .object({
+    date: isoDate,
+    partyId: z.number({ error: 'Select a party' }).int().positive('Select a party').nullable(),
+    mode: z.enum(['cash', 'bank', 'cheque', 'online']).nullable().default(null),
+    side: z.enum(['Dr', 'Cr']),
+    kind: z.enum(['asset', 'other']),
+    assetEntryId: id.nullable().default(null),
+    amountPaisa: scaled.refine((v) => v > 0, 'Amount must be greater than 0'),
+    description: z.string().trim().min(1, 'Enter what it is for').max(200, 'Description is too long (max 200)'),
+    saveKey: z.string().min(8).max(64).optional()
+  })
+  .superRefine((v, ctx) => {
+    if (v.partyId === null && v.mode === null) ctx.addIssue({ code: 'custom', message: 'Select a party, or how it was paid', path: ['mode'] })
+    if (v.partyId !== null && v.mode !== null) {
+      ctx.addIssue({ code: 'custom', message: 'With a party it is owed, not paid at once: record the payment For: Other', path: ['mode'] })
+    }
+    const sale = v.kind === 'asset' && v.side === 'Dr'
+    if (sale && v.assetEntryId === null) ctx.addIssue({ code: 'custom', message: 'Select the asset sold', path: ['assetEntryId'] })
+    if (!sale && v.assetEntryId !== null) {
+      ctx.addIssue({ code: 'custom', message: 'Only a fixed asset sold names an asset', path: ['assetEntryId'] })
+    }
+  })
+
 /** A new record to compare with those already saved (Save asks first when one looks the same). */
 export const similarQuerySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('entry'), entryKind: z.enum(['purchase', 'sale']), partyId: id, qualityId: id, metersCm: scaled, date: isoDate }),
   z.object({
     kind: z.literal('payment'),
     direction: z.enum(['received', 'paid']),
-    account: z.enum(['trade', 'investor', 'broker']),
+    account: z.enum(['trade', 'investor', 'broker', 'other']),
     partyId: id,
     amountPaisa: scaled,
     date: isoDate
   }),
-  z.object({ kind: z.literal('expense'), categoryId: id, amountPaisa: scaled, date: isoDate })
+  z.object({ kind: z.literal('expense'), categoryId: id, amountPaisa: scaled, date: isoDate }),
+  z.object({ kind: z.literal('other'), side: z.enum(['Dr', 'Cr']), partyId: id.nullable(), amountPaisa: scaled, date: isoDate })
 ])
 
 /** Ask for a party's total on a lot (for a payment's Percent field). */
